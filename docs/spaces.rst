@@ -157,6 +157,11 @@ Speaking flow (measured):
   (chatman is initialized internally) on Spaces that require approval
   (``conversation_controls=0``); on ``=2`` (everyone) ``request_to_speak``
   403s because it is unnecessary.
+* ``listen()`` joins the WebRTC room the way the web client joins as a
+  speaker, so it only works where X answers ``can_auto_join: true``. On a
+  Space that requires approval it raises :class:`SpaceError` straight away;
+  use ``request_to_speak()`` and wait for the host, or listen over HLS
+  (``stream_url()``) like the web client does.
 * ``raise_hand``/``lower_hand`` are role-dependent emoji reaction
   endpoints. Ordinary listener sessions return 403, while approved active
   speaker sessions can raise and lower a hand successfully. They do not

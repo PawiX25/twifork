@@ -2138,6 +2138,9 @@ class Spaces:
                     space, as_speaker=False, should_auto_join=True
                 )
                 session_uuid = joined.get('session_uuid')
+                if not session_uuid and joined.get('can_auto_join') is False:
+                    # X's rule, not a transient failure: retrying cannot help.
+                    break
                 if not session_uuid:
                     raise SpaceError(
                         f'join returned no session_uuid: {joined}'
@@ -2167,7 +2170,14 @@ class Spaces:
                     await session.close()
                 if attempt + 1 < attempts:
                     await asyncio.sleep(1 + attempt)
-        raise last_error
+        else:
+            raise last_error
+        raise SpaceError(
+            'X does not let this account join the room without approval '
+            '(audiospace/join answered can_auto_join=false). Ask to speak '
+            'with request_to_speak() and wait for the host, or listen over '
+            'HLS with stream_url().'
+        )
 
     # -- chat --------------------------------------------------------------
 
