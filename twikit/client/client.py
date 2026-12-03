@@ -6223,11 +6223,10 @@ class Client:
         # recursion at the source — not just after N levels deep — so we
         # don't burn through HTTP calls climbing back up the stack.
         #
-        # We still trap the remaining failure modes: the expected
-        # `TooManyRequests` (now raised on the first retry, not at the
-        # recursion limit), and any transport-level `HTTPError`. Anything
-        # else (unexpected JSON, auth issues, programming errors) keeps
-        # propagating so real bugs surface.
+        # Any failure of the lookup itself - the expected `TooManyRequests`,
+        # a transport error (httpx or curl_cffi), a 5xx, a body that is not
+        # the JSON we expect - must not replace the 429 the caller actually
+        # got, so all of them read as 'normal'.
         # The lookup goes through request() as well, which records its own
         # response headers; keep the ones from the 429 that sent us here so
         # rate_limit_reset/remaining describe the endpoint that was limited.
@@ -6235,7 +6234,7 @@ class Client:
         try:
             response, _ = await self.v11.user_state(check_user_state=False)
             return response['userState']
-        except (TooManyRequests, HTTPError):
+        except Exception:
             return 'normal'
         finally:
             self._response_headers = response_headers
