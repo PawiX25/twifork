@@ -4844,7 +4844,18 @@ class Client:
         >>> members = ['...']
         >>> await client.add_members_to_group(group_id, members)
         """
-        _, response = await self.gql.add_participants_mutation(group_id, user_ids)
+        data, response = await self.gql.add_participants_mutation(group_id, user_ids)
+        _raise_for_refusal(data, 'Failed to add the members.')
+        # A refusal still answers 200: AddParticipantsFailure on a one-to-one
+        # conversation, AddParticipantsSuccess with `user_failures` on a group.
+        result = (data.get('data') or {}).get('add_participants') or {}
+        if (
+            result.get('__typename') == 'AddParticipantsFailure' or
+            result.get('user_failures')
+        ):
+            raise TwitterException(
+                f'X did not add the members: {result}'
+            )
         return response
 
     async def change_group_name(self, group_id: str, name: str) -> Response:
