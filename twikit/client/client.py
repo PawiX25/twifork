@@ -165,9 +165,11 @@ class Client:
             )
             warnings.warn(message)
 
+        # AsyncClient builds the proxy transport itself, with the rest of
+        # kwargs (verify, http2, ...); going through the `proxy` setter here
+        # swapped in a bare transport and dropped them.
         self.http = AsyncClient(proxy=proxy, **kwargs)
         self.language = language
-        self.proxy = proxy
         # Optional curl_cffi transport: some X edges reject httpx's TLS fingerprint
         # with a 403 HTML page, so impersonate a browser when requested.
         self._impersonate = impersonate

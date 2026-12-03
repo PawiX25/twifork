@@ -90,9 +90,11 @@ class GuestClient:
             )
             warnings.warn(message)
 
+        # AsyncClient builds the proxy transport itself, with the rest of
+        # kwargs (verify, http2, ...); going through the `proxy` setter here
+        # swapped in a bare transport and dropped them.
         self.http = AsyncClient(proxy=proxy, **kwargs)
         self.language = language
-        self.proxy = proxy
 
         self._token = TOKEN
         self._user_agent = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
