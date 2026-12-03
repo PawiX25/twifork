@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import json
 import random
+import re
 import string
 import time
 from dataclasses import dataclass, field
@@ -2400,7 +2401,11 @@ class Spaces:
 
 def _extract_space_id(value: str) -> str:
     """Accept a bare 13-char id or a full x.com/i/spaces/<id> URL."""
-    value = value.strip().rstrip('/')
+    value = value.strip()
+    match = re.search(r'/i/spaces/([A-Za-z0-9]+)', value)
+    if match:
+        return match.group(1)
+    value = value.rstrip('/')
     if '/' in value:
         value = value.rsplit('/', 1)[-1]
     return value
