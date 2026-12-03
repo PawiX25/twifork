@@ -5867,6 +5867,13 @@ class Client:
             The requested community.
         """
         response, _ = await self.gql.request_to_join_community(community_id, answer)
+        # A refusal still answers 200, e.g. with
+        # CommunityJoinRequestCreateActionUnavailable for an open community
+        # (join it instead) or a request that is already pending.
+        result = (response.get('data') or {}).get('community_join_request_create') or {}
+        typename = result.get('__typename')
+        if typename and typename != 'CommunityJoinRequest':
+            raise TwitterException(f'X refused the join request: {typename}')
         community_data = first_dict(response, 'result')
         if community_data is None:
             raise NotFound('The community does not exist.')
