@@ -885,29 +885,43 @@ class Client:
         if await self._raise_if_unlock_unavailable(response):
             return
 
-        if html.delete_button:
+        # Press the buttons the page offers (Delete, Start, Continue to X)
+        # one after another: a button-only lock goes Start -> "Account
+        # unlocked" -> Continue to X -> redirect home. After each press the
+        # new page can redirect home or ask for something unlock() cannot do.
+        presses = 0
+        reread = False
+        while True:
+            # A redirect home means there is nothing (left) to unlock - the
+            # same test the loop below ends on. That is what an account that
+            # is not locked gets straight away.
+            location = response.headers.get('location', '')
+            if location and urlparse(location).path in ('/', '/home'):
+                return
+            has_button = (
+                html.delete_button or html.start_button or html.finish_button
+            )
+            if presses and not reread and not has_button and not html.blob:
+                # After Start X can answer with a bare page skeleton that a
+                # browser fills in with JS; read the page once more to see
+                # where the flow really is (seen live: "Account unlocked"
+                # with Continue to X a moment later).
+                reread = True
+                response, html = await self.captcha_solver.get_unlock_html()
+                if await self._raise_if_unlock_unavailable(response):
+                    return
+                continue
+            if presses == 3 or not has_button:
+                break
+            presses += 1
             response, html = await self.captcha_solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
                 ui_metrics=True,
                 nsi=html.nsi,
             )
-
-        if html.start_button or html.finish_button:
-            response, html = await self.captcha_solver.confirm_unlock(
-                html.authenticity_token,
-                html.assignment_token,
-                ui_metrics=True,
-                nsi=html.nsi,
-            )
-
-        # A redirect home means there is nothing (left) to unlock - the
-        # same test the loop below ends on. That is the whole flow when
-        # the page only offered a button, and what an account that is not
-        # locked gets straight away.
-        location = response.headers.get('location', '')
-        if location and urlparse(location).path in ('/', '/home'):
-            return
+            if await self._raise_if_unlock_unavailable(response):
+                return
 
         cookies_backup = self.get_cookies().copy()
         max_unlock_attempts = self.captcha_solver.max_attempts

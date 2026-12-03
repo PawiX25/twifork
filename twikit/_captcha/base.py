@@ -37,7 +37,14 @@ def unlock_obstacle(response: Response) -> tuple[str, str] | None:
             'X asks to confirm you are a human by scanning a QR code with '
             'the X phone app.'
         )
-    if 'Verify your email address' in html:
+    # The first page says "Verify your email address"; the next ones say
+    # "Please verify your email address", offer "Send email" or ask for the
+    # code in a field named token (all seen live in December 2026).
+    if (
+        'verify your email address' in html.lower()
+        or soup.find('input', {'type': 'submit', 'value': 'Send email'})
+        or soup.find('input', {'name': 'token'})
+    ):
         return 'email_verification', (
             'X asks to verify the email address of the account.'
         )
