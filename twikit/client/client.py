@@ -19,12 +19,14 @@ from httpx import AsyncClient, AsyncHTTPTransport, HTTPError, Request, Response
 from httpx._utils import URLPattern
 
 from .._captcha import Capsolver
+from .._captcha.base import unlock_obstacle
 from ..bookmark import BookmarkFolder
 from ..community import Community, CommunityMember
 from ..constants import COOKIE_DOMAINS, TOKEN, DOMAIN, TIMELINE_IDS
 from ..errors import (
     AccountLocked,
     AccountSuspended,
+    UnlockUnavailable,
     BadRequest,
     ClientTransactionError,
     LoginRetired,
@@ -71,7 +73,7 @@ from ..utils import (
 )
 from ..x_client_transaction import ClientTransaction
 from .gql import GQLClient
-from .v11 import V11Client
+from .v11 import Endpoint as V11Endpoint, V11Client
 
 
 def _check_media_ids(media_ids) -> None:
@@ -845,12 +847,19 @@ class Client:
         Note
         ----
         This drives the Arkose FunCaptcha unlock flow, which X no longer
-        serves (checked November 2026). A locked account now fails earlier,
-        with :class:`AccountLocked` during the x-web handshake, and
-        ``/account/access`` sits behind a Cloudflare challenge; behind it X
-        asks for a phone app check (QR code) or for email/phone
-        verification, neither of which this method can complete. Unlock the
-        account in a browser.
+        serves (checked November 2026). Today ``/account/access`` sits
+        behind a Cloudflare challenge, and behind that X asks for a phone
+        app check (QR code) or for email verification. The method reads the
+        page, says which of these it met by raising
+        :class:`UnlockUnavailable`, and sends nothing to the captcha solver
+        unless X really serves an Arkose challenge. Unlock the account in a
+        browser.
+
+        Raises
+        ------
+        UnlockUnavailable
+            If X asks for something this method cannot do. Its ``reason``
+            names it; it is an :class:`AccountLocked`.
 
         See Also
         --------
@@ -860,6 +869,8 @@ class Client:
             raise ValueError('Captcha solver is not provided.')
 
         response, html = await self.captcha_solver.get_unlock_html()
+        if await self._raise_if_unlock_unavailable(response):
+            return
 
         if html.delete_button:
             response, html = await self.captcha_solver.confirm_unlock(
@@ -875,6 +886,14 @@ class Client:
                 ui_metrics=True
             )
 
+        # A redirect home means there is nothing (left) to unlock - the
+        # same test the loop below ends on. That is the whole flow when
+        # the page only offered a button, and what an account that is not
+        # locked gets straight away.
+        location = response.headers.get('location', '')
+        if location and urlparse(location).path in ('/', '/home'):
+            return
+
         cookies_backup = self.get_cookies().copy()
         max_unlock_attempts = self.captcha_solver.max_attempts
         attempt = 0
@@ -883,6 +902,18 @@ class Client:
 
             if html.authenticity_token is None:
                 response, html = await self.captcha_solver.get_unlock_html()
+                if await self._raise_if_unlock_unavailable(response):
+                    return
+
+            if html.blob is None:
+                # Nothing a solver could work on. Handing it None used to
+                # buy a Capsolver task for a challenge that is not there.
+                raise UnlockUnavailable(
+                    'X served no Arkose challenge on /account/access, so '
+                    'there is nothing for the captcha solver to solve. Open '
+                    f'https://{DOMAIN}/account/access in a browser.',
+                    'no_challenge'
+                )
 
             result = self.captcha_solver.solve_funcaptcha(html.blob)
             if result['errorId'] == 1:
@@ -912,6 +943,57 @@ class Client:
             if finished:
                 return
         raise TwitterException('Could not unlock the account.')
+
+    async def _raise_if_unlock_unavailable(self, response: Response) -> bool:
+        """
+        Raises UnlockUnavailable when the unlock page asks for something
+        unlock() cannot complete. Returns True when X says the account is
+        not locked at all, False when unlock() can carry on.
+        """
+        obstacle = unlock_obstacle(response)
+        if obstacle is None:
+            return False
+        reason, detail = obstacle
+        user_state = waiting_on = None
+        if reason == 'cloudflare':
+            # The page is out of reach, but the help center still says what
+            # the account is waiting on. Sent raw: through request() it
+            # would run the handshake a locked account cannot complete.
+            try:
+                state = (await self._send(
+                    'GET', V11Endpoint.USER_STATE,
+                    headers=self._base_headers
+                )).json()
+                user_state = state.get('userState')
+                waiting_on = state.get('lockedAccountWaitingOn')
+            except Exception:
+                pass
+            if waiting_on == 'none':
+                waiting_on = None
+            if user_state == 'normal':
+                # Not locked: there is nothing to unlock.
+                return True
+            if waiting_on == 'x_app_check':
+                detail += (
+                    ' X reports the account as waiting on a phone app '
+                    'check: the page behind the challenge shows a QR code '
+                    'to scan with the X app.'
+                )
+            elif user_state is not None:
+                # 'suspended' with nothing to wait on was, on every locked
+                # account measured, a page asking for verification (email)
+                # or only for a button press - not a suspension.
+                detail += (
+                    f' X reports the account state as {user_state!r}'
+                    + (f', waiting on {waiting_on!r}' if waiting_on else '')
+                    + '; the page behind the challenge then asks for '
+                    'verification, such as the email address.'
+                )
+        raise UnlockUnavailable(
+            f'{detail} unlock() cannot complete this - open '
+            f'https://{DOMAIN}/account/access in a browser.',
+            reason, user_state, waiting_on
+        )
 
     def refresh_transaction(self) -> None:
         """

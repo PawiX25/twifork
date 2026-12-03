@@ -138,6 +138,49 @@ class AccountLocked(TwitterException):
     Exception raised when the account is locked (very likey is Arkose challenge).
     """
 
+class UnlockUnavailable(AccountLocked):
+    """
+    Exception raised by :func:`Client.unlock` when X asks for something it
+    cannot do. The account is still locked; open
+    ``https://x.com/account/access`` in a browser.
+
+    Attributes
+    ----------
+    reason : :class:`str`
+        What stood in the way:
+
+        * ``'cloudflare'`` - ``/account/access`` answered with a Cloudflare
+          challenge, so the page could not be read at all. `user_state` and
+          `waiting_on` then say what X reports about the account.
+        * ``'app_check'`` - the page shows a QR code to scan with the X
+          phone app.
+        * ``'email_verification'`` - the page asks to verify the account's
+          email address.
+        * ``'no_challenge'`` - the page carries no Arkose challenge, which
+          is the only thing a captcha solver can solve.
+    user_state : :class:`str` | None
+        What X's help center reports for the account: ``'bounced'``,
+        ``'suspended'`` or ``'normal'``. A locked account that has to
+        verify its email reads ``'suspended'`` here although it is not
+        suspended. None when it could not be read.
+    waiting_on : :class:`str` | None
+        What X says the locked account is waiting on, e.g.
+        ``'x_app_check'`` for the phone app check.
+    """
+    def __init__(
+        self,
+        message: str,
+        reason: str,
+        user_state: str | None = None,
+        waiting_on: str | None = None,
+        headers: dict | None = None
+    ) -> None:
+        super().__init__(message, headers=headers)
+        self.reason = reason
+        self.user_state = user_state
+        self.waiting_on = waiting_on
+
+
 ERROR_CODE_TO_EXCEPTION: dict[int, TwitterException] = {
     187: DuplicateTweet,
     324: InvalidMedia

@@ -12,6 +12,38 @@ if TYPE_CHECKING:
     from ..client.client import Client
 
 
+def unlock_obstacle(response: Response) -> tuple[str, str] | None:
+    """
+    Names what a fetched ``/account/access`` page asks for when it is not
+    something :func:`.Client.unlock` can complete, as ``(reason, detail)``.
+    None for an Arkose challenge and for pages with only a button to press.
+
+    Every marker here was read off a page X served in November 2026.
+    """
+    html = response.text
+    if response.status_code == 403 and (
+        response.headers.get('cf-mitigated') == 'challenge'
+        or 'Just a moment...' in html
+    ):
+        return 'cloudflare', (
+            'X answered /account/access with a Cloudflare challenge '
+            '(HTTP 403), which only a real browser passes.'
+        )
+    soup = BeautifulSoup(html, 'lxml')
+    if soup.find(id='arkose_iframe') is not None:
+        return None
+    if soup.find(id='qrcodetext') is not None:
+        return 'app_check', (
+            'X asks to confirm you are a human by scanning a QR code with '
+            'the X phone app.'
+        )
+    if 'Verify your email address' in html:
+        return 'email_verification', (
+            'X asks to verify the email address of the account.'
+        )
+    return None
+
+
 class UnlockHTML(NamedTuple):
     authenticity_token: str
     assignment_token: str
@@ -35,8 +67,11 @@ class CaptchaSolver:
             'User-Agent': self.client._user_agent,
             'Upgrade-Insecure-Requests': '1'
         }
-        _, response = await self.client.get(
-            self.CAPTCHA_URL, headers=headers
+        # A plain page fetch: through client.get() it first ran the x-web
+        # handshake, which a locked account fails with AccountLocked, so
+        # the page was never reached on the accounts it exists for.
+        response = await self.client._send(
+            'GET', self.CAPTCHA_URL, headers=headers
         )
         return response, parse_unlock_html(response.text)
 
