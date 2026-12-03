@@ -335,11 +335,6 @@ class User:
         """
         Blocks a user.
 
-        Parameters
-        ----------
-        user_id : :class:`str`
-            The ID of the user to block.
-
         Returns
         -------
         :class:`httpx.Response`
@@ -354,11 +349,6 @@ class User:
     async def unblock(self) -> Response:
         """
         Unblocks a user.
-
-        Parameters
-        ----------
-        user_id : :class:`str`
-            The ID of the user to unblock.
 
         Returns
         -------
@@ -375,11 +365,6 @@ class User:
         """
         Mutes a user.
 
-        Parameters
-        ----------
-        user_id : :class:`str`
-            The ID of the user to mute.
-
         Returns
         -------
         :class:`httpx.Response`
@@ -394,11 +379,6 @@ class User:
     async def unmute(self) -> Response:
         """
         Unmutes a user.
-
-        Parameters
-        ----------
-        user_id : :class:`str`
-            The ID of the user to unmute.
 
         Returns
         -------
