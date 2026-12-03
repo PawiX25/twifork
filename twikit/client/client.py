@@ -1096,6 +1096,12 @@ class Client:
         with 403, code 90 (``Contributor access is not permitted on this
         endpoint``), which is also what an account without delegation gets.
         """
+        # X silently ignores an id it cannot parse and the requests then run
+        # as the logged-in account itself.
+        if user_id is not None and not (
+            str(user_id).isdigit() and int(user_id) < 2 ** 63
+        ):
+            raise ValueError(f'Invalid user id: {user_id!r}')
         self._act_as = user_id
 
     async def user_id(self) -> str:
