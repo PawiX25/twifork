@@ -24,6 +24,12 @@ class Capsolver(CaptchaSolver):
         )
         client = Client(captcha_solver=solver)
 
+    Note
+    ----
+    This solves the Arkose FunCaptcha that X used to put in front of a
+    locked account. X no longer serves it (checked November 2026) - see
+    :func:`.Client.unlock` - so a solver cannot unlock an account today.
+
     Parameters
     ----------
     api_key : :class:`str`
