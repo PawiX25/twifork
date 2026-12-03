@@ -119,8 +119,9 @@ def _event_from_data(name: str, data: dict) -> StreamEventType:
         view_count = None
         view_count_state = None
         if 'view_count_info' in data:
-            view_count = data['view_count_info']['count']
-            view_count_state = data['view_count_info']['state']
+            # A tweet whose views are not counted yet gets only `state`.
+            view_count = data['view_count_info'].get('count')
+            view_count_state = data['view_count_info'].get('state')
         return TweetEngagementEvent(
             like_count, retweet_count, view_count,
             view_count_state, quote_count, reply_count
