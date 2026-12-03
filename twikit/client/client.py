@@ -3867,9 +3867,11 @@ class Client:
             return Result.empty()
         items = items_[0]
         results = []
+        has_users = False
         for item in items:
             entry_id = item['entryId']
             if entry_id.startswith('user'):
+                has_users = True
                 user_info = find_dict(item, 'result', find_one=True)
                 if not user_info:
                     warnings.warn(
@@ -3883,6 +3885,13 @@ class Client:
                 results.append(User(self, user_info[0]))
             elif entry_id.startswith('cursor-bottom'):
                 next_cursor = item['content']['value']
+
+        # Past the last user X keeps answering with a fresh `0|...` cursor
+        # and no users, so a walk that follows the cursor never ends. A page
+        # X sent no user entries on is the end of the list; one whose users
+        # were all filtered out above still carries on.
+        if not has_users:
+            next_cursor = None
 
         # X ignores `count` here the same way it does on timelines - it kept
         # handing back 70 users no matter what was asked for. Trim client-side
