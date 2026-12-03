@@ -6046,8 +6046,10 @@ class Client:
         .Topic
         """
         stream = self._stream(topics)
-        session_id = (await anext(stream))[1].config.session_id
-        return StreamingSession(self, session_id, stream, topics, auto_reconnect)
+        config = (await anext(stream))[1].config
+        session = StreamingSession(self, config.session_id, stream, topics, auto_reconnect)
+        session.subscription_ttl_millis = config.subscription_ttl_millis
+        return session
 
     async def _update_subscriptions(
         self,

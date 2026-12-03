@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, AsyncGenerator, NamedTuple
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ class StreamingSession:
         self._stream = stream
         self.topics = topics
         self.auto_reconnect = auto_reconnect
+        self.subscription_ttl_millis: int | None = None
 
     async def reconnect(self) -> tuple[str, Payload]:
         """
@@ -38,8 +40,22 @@ class StreamingSession:
         stream = self._client._stream(self.topics)
         config_event = await anext(stream)
         self.id = config_event[1].config.session_id
+        self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
         self._stream = stream
         return config_event
+
+    async def _renew_subscriptions(self) -> None:
+        # X drops the subscriptions once `subscription_ttl_millis` (120 s)
+        # passes without a renewal and closes the connection soon after,
+        # losing events until a reconnect. The web client renews them at
+        # half the TTL.
+        while True:
+            await asyncio.sleep((self.subscription_ttl_millis or 120000) / 2000)
+            try:
+                await self._client._update_subscriptions(self, set(self.topics))
+            except Exception:
+                # A dead session shows up on the stream itself.
+                pass
 
     async def update_subscriptions(
         self,
@@ -86,12 +102,16 @@ class StreamingSession:
         )
 
     async def __aiter__(self) -> AsyncGenerator[tuple[str, Payload]]:
-        while True:
-            async for event in self._stream:
-                yield event
-            if not self.auto_reconnect:
-                break
-            yield await self.reconnect()
+        renewer = asyncio.create_task(self._renew_subscriptions())
+        try:
+            while True:
+                async for event in self._stream:
+                    yield event
+                if not self.auto_reconnect:
+                    break
+                yield await self.reconnect()
+        finally:
+            renewer.cancel()
 
     def __repr__(self) -> str:
         return f'<StreamingSession id="{self.id}">'
