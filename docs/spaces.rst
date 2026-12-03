@@ -163,8 +163,9 @@ Speaking flow (measured):
   use ``request_to_speak()`` and wait for the host, or listen over HLS
   (``stream_url()``) like the web client does.
 * ``raise_hand``/``lower_hand`` are role-dependent emoji reaction
-  endpoints. Ordinary listener sessions return 403, while approved active
-  speaker sessions can raise and lower a hand successfully. They do not
+  endpoints. The host on their own session and approved active speakers
+  can raise and lower a hand; a listener still waiting for approval gets
+  404, and a session that belongs to someone else gets 403. They do not
   replace the speaker-request flow above.
 * A host can mute an active speaker. X deliberately refuses a host-side
   ``unmute_speaker`` with 403; the speaker must call it on their own session
