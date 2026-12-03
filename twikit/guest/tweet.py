@@ -129,15 +129,17 @@ class Tweet:
         self.view_count_state: str = data['views'].get('state') if 'views' in data else None
         self.has_community_notes: bool = data.get('has_birdwatch_notes')
 
+        self.quote: Tweet | None = None
         if data.get('quoted_status_result'):
-            quoted_tweet = data.pop('quoted_status_result')['result']
+            quoted_tweet = data.pop('quoted_status_result').get('result') or {}
             if 'tweet' in quoted_tweet:
                 quoted_tweet = quoted_tweet['tweet']
-            if quoted_tweet.get('__typename') != 'TweetTombstone':
-                quoted_user = User(client, quoted_tweet['core']['user_results']['result'])
-                self.quote: Tweet = Tweet(client, quoted_tweet, quoted_user)
-        else:
-            self.quote = None
+            # A quote of a tweet that is gone comes back as TweetTombstone
+            # or TweetUnavailable, and neither carries `core` or `legacy`.
+            quoted_user_results = (quoted_tweet.get('core') or {}).get('user_results') or {}
+            if 'result' in quoted_user_results and 'legacy' in quoted_tweet:
+                quoted_user = User(client, quoted_user_results['result'])
+                self.quote = Tweet(client, quoted_tweet, quoted_user)
 
         if legacy.get('retweeted_status_result'):
             retweeted_tweet = legacy.pop('retweeted_status_result')['result']
