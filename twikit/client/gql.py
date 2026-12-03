@@ -113,6 +113,7 @@ class Endpoint:
     LIST_SUBSCRIBERS = url('D4pxLunZzmExmyOfDK4xaA/ListSubscribers')
     SEARCH_COMMUNITY = url('daVUkhfHn7-Z8llpYVKJSw/CommunitiesSearchQuery')
     COMMUNITY_QUERY = url('-ElI1vg3dYbttVMhBhGdLw/CommunityQuery')
+    COMMUNITY_BY_REST_ID = url('rIxAH4KDVwQqKkUa4oos3g/CommunityByRestId')
     COMMUNITY_MEDIA_TIMELINE = url('Ht5K2ckaZYAOuRFmFfbHig/CommunityMediaTimeline')
     COMMUNITY_TWEETS_TIMELINE = url('dD1uF9vQx0OX-e1rKA4YLw/CommunityTweetsTimeline')
     COMMUNITIES_MAIN_PAGE_TIMELINE = url('4-4iuIdaLPpmxKnA3mr2LA/CommunitiesMainPageTimeline')
@@ -684,6 +685,13 @@ class GQLClient:
             'c9s_superc9s_indication_enabled': False
         }
         return await self.gql_get(Endpoint.COMMUNITY_QUERY, variables, features)
+
+    async def community_by_rest_id(self, community_id):
+        variables = {
+            'communityId': community_id,
+            '__relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider': True
+        }
+        return await self.gql_get(Endpoint.COMMUNITY_BY_REST_ID, variables)
 
     async def community_media_timeline(self, community_id, count, cursor):
         variables = {

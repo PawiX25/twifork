@@ -5656,7 +5656,22 @@ class Client:
         community_data = first_dict(response, 'result')
         if community_data is None:
             raise NotFound('The community does not exist.')
-        return Community(self, community_data)
+        community = Community(self, community_data)
+        if community.is_pending is None:
+            # CommunityQuery says only that joining is unavailable, which is
+            # the same for "send a request first" and "your request is
+            # pending". The web's own document carries the reason, so ask it
+            # in that one case. It only adds detail: if it fails, the
+            # community is returned with the state unknown.
+            try:
+                extra, _ = await self.gql.community_by_rest_id(community_id)
+            except TwitterException:
+                extra = {}
+            actions = first_dict(extra, 'actions') or {}
+            community._set_join_action(
+                actions.get('join_action_result') or {}
+            )
+        return community
 
     async def get_community_tweets(
         self,

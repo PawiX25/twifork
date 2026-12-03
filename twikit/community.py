@@ -104,6 +104,19 @@ class Community:
         Indicates if the community is pinned.
     rules : list[:class:`CommunityRule`]
         The rules of the community.
+    join_request_state : :class:`str` | None
+        Why X will not let you join directly, in its own words:
+        ``'ViewerRequestRequired'`` (the community wants a join request),
+        ``'ViewerRequestPending'`` (your request is waiting for a
+        moderator) or ``'ViewerIsMember'``. None when you can simply join,
+        and when X did not say - it leaves this out of search results and
+        timelines.
+    is_pending : :class:`bool` | None
+        Whether you have a join request waiting for approval. None when X
+        did not say. :func:`.Client.get_community`,
+        :func:`.Client.request_to_join_community`,
+        :func:`.Client.join_community` and :func:`.Client.leave_community`
+        return it filled in. X has no way to withdraw a pending request.
     """
 
     def __init__(self, client: Client, data: dict) -> None:
@@ -128,6 +141,12 @@ class Community:
         self.is_member: bool = data.get('is_member')
         self.role: str = data.get('role')
         self.description: str = data.get('description')
+
+        self.join_request_state: str | None = None
+        self.is_pending: bool | None = None
+        self._set_join_action(
+            subobject(subobject(data, 'actions'), 'join_action_result')
+        )
 
         if 'creator_results' in data:
             creator = data['creator_results']['result']
@@ -162,6 +181,26 @@ class Community:
             ]
         else:
             self.rules = None
+
+    def _set_join_action(self, join_action: dict) -> None:
+        """
+        Reads `actions.join_action_result`. Measured shapes:
+        ``CommunityJoinAction`` when joining is open, otherwise
+        ``CommunityJoinActionUnavailable`` with a `reason` - which the
+        CommunityQuery document leaves out, so there the state stays
+        unknown unless membership settles it.
+        """
+        reason = join_action.get('reason')
+        self.join_request_state = reason
+        if reason is not None:
+            self.is_pending = reason == 'ViewerRequestPending'
+        elif (
+            self.is_member
+            or join_action.get('__typename') == 'CommunityJoinAction'
+        ):
+            self.is_pending = False
+        else:
+            self.is_pending = None
 
     async def get_tweets(
         self,
