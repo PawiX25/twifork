@@ -44,10 +44,6 @@ class User:
         Indicates if the user is verified.
     possibly_sensitive : :class:`bool`
         Indicates if the user's content may be sensitive.
-    can_media_tag : :class:`bool`
-        Indicates whether the user can be tagged in media.
-    want_retweets : :class:`bool`
-        Indicates if the user wants retweets.
     default_profile : :class:`bool`
         Indicates if the user has the default profile.
     default_profile_image : :class:`bool`
@@ -74,8 +70,6 @@ class User:
         Indicates if the user is a translator.
     translator_type : :class:`str`
         The type of translator.
-    profile_interstitial_type : :class:`str`
-        The type of profile interstitial.
     withheld_in_countries : list[:class:`str`]
         Countries where the user's content is withheld.
     """
