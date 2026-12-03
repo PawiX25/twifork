@@ -1937,9 +1937,11 @@ class Client:
         <User id="000000000">
         """
         response, _ = await self.gql.user_by_rest_id(user_id)
-        if 'result' not in response['data']['user']:
+        # An id X cannot parse comes back with errors and no `data` at all.
+        user = (response.get('data') or {}).get('user') or {}
+        if 'result' not in user:
             raise TwitterException(f'Invalid user id: {user_id}')
-        user_data = response['data']['user']['result']
+        user_data = user['result']
         if user_data.get('__typename') == 'UserUnavailable':
             raise UserUnavailable(user_data.get('message'))
         return User(self, user_data)
