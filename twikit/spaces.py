@@ -1709,11 +1709,16 @@ class Spaces:
         return list(await asyncio.gather(*(hydrate_one(s) for s in spaces)))
 
     async def topics(self) -> list[dict]:
-        data, _ = await self._client.gql.browse_space_topics()
-        return (
-            (data.get('data') or {})
-            .get('browse_space_topics') or {}
-        ).get('categories') or []
+        # X answers ~40% of these requests with a bare `{"data": {}}` after
+        # ~830 ms (its topic service timing out), at random and independent
+        # of the account or the previous answer, so a retry usually helps.
+        for attempt in range(4):
+            data, _ = await self._client.gql.browse_space_topics()
+            node = (data.get('data') or {}).get('browse_space_topics')
+            if node is not None:
+                return node.get('categories') or []
+            await asyncio.sleep(0.5)
+        raise SpaceError('BrowseSpaceTopics kept returning empty data')
 
     # -- stream (HLS listening / replay) -----------------------------------
 
