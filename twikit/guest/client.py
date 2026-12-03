@@ -19,10 +19,13 @@ from ..errors import (
     RequestTimeout,
     ServerError,
     TooManyRequests,
+    TweetNotAvailable,
     TwitterException,
-    Unauthorized
+    Unauthorized,
+    UserNotFound,
+    UserUnavailable
 )
-from ..utils import Result, find_dict, find_entry_by_type, httpx_transport_to_url
+from ..utils import Result, find_dict, find_entry_by_type, first_dict, httpx_transport_to_url, subobject
 from ..x_client_transaction import ClientTransaction
 from .tweet import Tweet
 from .user import User
@@ -257,7 +260,7 @@ class GuestClient:
         <User id="...">
         """
         response, _ = await self.gql.user_by_screen_name(screen_name)
-        return User(self, response['data']['user']['result'])
+        return self._user_from_response(response)
 
     async def get_user_by_id(self, user_id: str) -> User:
         """
@@ -280,7 +283,17 @@ class GuestClient:
         <User id="123456789">
         """
         response, _ = await self.gql.user_by_rest_id(user_id)
-        return User(self, response['data']['user']['result'])
+        return self._user_from_response(response)
+
+    def _user_from_response(self, response: dict) -> User:
+        # Same guards as the logged-in client: an unknown user comes back
+        # without `user` (or without `data` for an id X cannot parse).
+        user_data = subobject(subobject(response.get('data') or {}, 'user'), 'result')
+        if not user_data:
+            raise UserNotFound('The user does not exist.')
+        if user_data.get('__typename') == 'UserUnavailable':
+            raise UserUnavailable(user_data.get('message'))
+        return User(self, user_data)
 
     async def get_user_tweets(
         self,
@@ -338,7 +351,11 @@ class GuestClient:
         if not instructions_:
             return []
         instructions = instructions_[0]
-        items = find_entry_by_type(instructions, 'TimelineAddEntries')['entries']
+        # An account with no tweets has no TimelineAddEntries instruction.
+        instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
+        if instruction is None:
+            return []
+        items = instruction['entries']
         results = []
 
         for item in items:
@@ -372,7 +389,10 @@ class GuestClient:
         <Tweet id="123456789">
         """
         response, _ = await self.gql.tweet_result_by_rest_id(tweet_id)
-        return tweet_from_data(self, response)
+        tweet = tweet_from_data(self, response)
+        if tweet is None:
+            raise TweetNotAvailable('The tweet is not available.')
+        return tweet
 
     async def get_user_highlights_tweets(
         self,
@@ -415,7 +435,7 @@ class GuestClient:
         """
         response, _ = await self.gql.user_highlights_tweets(user_id, count, cursor)
 
-        instructions = response['data']['user']['result']['timeline']['timeline']['instructions']
+        instructions = first_dict(response, 'instructions', [])
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
         if instruction is None:
             return Result.empty()
@@ -427,7 +447,9 @@ class GuestClient:
         for entry in entries:
             entryId = entry['entryId']
             if entryId.startswith('tweet'):
-                results.append(tweet_from_data(self, entry))
+                tweet = tweet_from_data(self, entry)
+                if tweet is not None:
+                    results.append(tweet)
             elif entryId.startswith('cursor-top'):
                 previous_cursor = entry['content']['value']
             elif entryId.startswith('cursor-bottom'):
