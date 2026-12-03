@@ -510,7 +510,6 @@ class GQLClient:
             'includePromotedContent': True,
             'bookmark_collection_id': folder_id
         }
-        variables['bookmark_collection_id'] = folder_id
         if cursor is not None:
             variables['cursor'] = cursor
         return await self.gql_get(Endpoint.BOOKMARK_FOLDER_TIMELINE, variables, BOOKMARK_FOLDER_TIMELINE_FEATURES)
