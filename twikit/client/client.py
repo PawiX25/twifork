@@ -511,6 +511,8 @@ class Client:
             headers['X-Csrf-Token'] = csrf_token
         if self._act_as is not None:
             headers['X-Act-As-User-Id'] = self._act_as
+            # Without it X answers every delegated request with 403, code 90.
+            headers['X-Contributor-Version'] = '1'
         return headers
 
     async def _get_guest_token(self) -> str:
@@ -1087,11 +1089,12 @@ class Client:
 
         Note
         ----
-        X only honours delegation on part of its internal API. Endpoints that
-        refuse it answer 403 with code 90, ``Contributor access is not
-        permitted on this endpoint`` - ``client.user()`` is one of them,
-        because it goes through v1.1 account settings. That is X's
-        restriction, not a missing header here.
+        The account has to have invited this one as a delegate, and the
+        invitation has to be accepted. Requests then carry
+        ``X-Act-As-User-Id`` together with ``X-Contributor-Version: 1``, as
+        the web client sends them. ``X-Act-As-User-Id`` alone is refused
+        with 403, code 90 (``Contributor access is not permitted on this
+        endpoint``), which is also what an account without delegation gets.
         """
         self._act_as = user_id
 
