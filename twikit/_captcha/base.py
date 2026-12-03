@@ -52,6 +52,7 @@ class UnlockHTML(NamedTuple):
     finish_button: bool
     delete_button: bool
     blob: str
+    nsi: str | None = None
 
 
 class CaptchaSolver:
@@ -73,12 +74,15 @@ class CaptchaSolver:
         response = await self.client._send(
             'GET', self.CAPTCHA_URL, headers=headers
         )
+        # _send() skips the cookie upkeep request() does; X sets a
+        # host-scoped ct0 here too.
+        self.client._remove_duplicate_ct0_cookie()
         return response, parse_unlock_html(response.text)
 
     async def ui_metrix(self) -> str:
-        js, _ = await self.client.get(
-            f'https://{DOMAIN}/i/js_inst?c_name=ui_metrics'
-        )
+        # Same plain fetch as confirm_unlock() uses: client.get() runs the
+        # x-web handshake, which a locked account fails with AccountLocked.
+        js = await self.client._ui_metrics()
         return re.findall(r'return ({.*?});', js, re.DOTALL)[0]
 
     async def confirm_unlock(
@@ -86,7 +90,8 @@ class CaptchaSolver:
         authenticity_token: str,
         assignment_token: str,
         verification_string: str = None,
-        ui_metrics: bool = False
+        ui_metrics: bool = False,
+        nsi: str | None = None,
     ) -> tuple[Response, UnlockHTML]:
         data = {
             'authenticity_token': authenticity_token,
@@ -94,6 +99,8 @@ class CaptchaSolver:
             'lang': 'en',
             'flow': '',
         }
+        if nsi is not None:
+            data['nsi'] = nsi
         params = {}
         if verification_string:
             data['verification_string'] = verification_string
@@ -104,13 +111,19 @@ class CaptchaSolver:
                 await self.client._ui_metrics()
             )
         headers = {
+            'X-Twitter-Client-Language': 'en-US',
+            'User-Agent': self.client._user_agent,
             'Content-Type': 'application/x-www-form-urlencoded',
             'Upgrade-Insecure-Requests': '1',
+            'Origin': f'https://{DOMAIN}',
             'Referer': self.CAPTCHA_URL
         }
-        _, response = await self.client.post(
-            self.CAPTCHA_URL, params=params, data=data, headers=headers
+        # Plain form POST: through client.post() it first runs the x-web
+        # handshake, which a locked account fails with AccountLocked.
+        response = await self.client._send(
+            'POST', self.CAPTCHA_URL, params=params, data=data, headers=headers
         )
+        self.client._remove_duplicate_ct0_cookie()
         return response, parse_unlock_html(response.text)
 
 
@@ -138,6 +151,9 @@ def parse_unlock_html(html: str) -> UnlockHTML:
     iframe = soup.find(id='arkose_iframe')
     blob = re.findall(r'data=(.+)', iframe['src'])[0] if iframe else None
 
+    nsi_element = soup.find('input', {'name': 'nsi'})
+    nsi = nsi_element.get('value') if nsi_element is not None else None
+
     return UnlockHTML(
         authenticity_token,
         assignment_token,
@@ -145,5 +161,6 @@ def parse_unlock_html(html: str) -> UnlockHTML:
         start_button,
         finish_button,
         delete_button,
-        blob
+        blob,
+        nsi,
     )

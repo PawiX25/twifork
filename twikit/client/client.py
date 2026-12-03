@@ -536,8 +536,21 @@ class Client:
         return guest_token
 
     async def _ui_metrics(self) -> str:
-        response, _ = await self.get(f'https://twitter.com/i/js_inst?c_name=ui_metrics') # keep twitter.com here
-        return response
+        # Plain fetch without the x-web handshake: confirm_unlock() calls
+        # this on a locked account, where client.get() fails with AccountLocked.
+        response = await self._send(
+            'GET',
+            'https://twitter.com/i/js_inst?c_name=ui_metrics',  # keep twitter.com here
+            headers={'User-Agent': self._user_agent},
+        )
+        # _send() does not raise on 4xx; without this a 403 surfaced as a
+        # ValueError from the regex that looks for the metrics function.
+        if response.status_code >= 400:
+            raise TwitterException(
+                f'status: {response.status_code}, ui_metrics script not served',
+                headers=response.headers,
+            )
+        return response.text
 
     #: Explains why password login cannot work against X as it stands.
     _LOGIN_RETIRED = (
@@ -876,14 +889,16 @@ class Client:
             response, html = await self.captcha_solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
-                ui_metrics=True
+                ui_metrics=True,
+                nsi=html.nsi,
             )
 
         if html.start_button or html.finish_button:
             response, html = await self.captcha_solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
-                ui_metrics=True
+                ui_metrics=True,
+                nsi=html.nsi,
             )
 
         # A redirect home means there is nothing (left) to unlock - the
@@ -924,13 +939,15 @@ class Client:
                 html.authenticity_token,
                 html.assignment_token,
                 result['solution']['token'],
+                nsi=html.nsi,
             )
 
             if html.finish_button:
                 response, html = await self.captcha_solver.confirm_unlock(
                     html.authenticity_token,
                     html.assignment_token,
-                    ui_metrics=True
+                    ui_metrics=True,
+                    nsi=html.nsi,
                 )
             # `next_request` is only ever populated by httpx's own redirect
             # machinery, and the Response synthesised for the curl_cffi
