@@ -242,8 +242,8 @@ class TweetEngagementEvent(NamedTuple):
     retweet_count: str | None  #: The number of retweets of the tweet.
     view_count: str | None  #: The number of views of the tweet.
     view_count_state: str | None  #: The state of view count.
-    quote_count: int | None  #: The number of quotes of the tweet.
-    reply_count: int | None  # The number of Replies of the tweet.
+    quote_count: str | None  #: The number of quotes of the tweet.
+    reply_count: str | None  #: The number of replies to the tweet.
 
 
 class DMUpdateEvent(NamedTuple):
