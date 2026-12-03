@@ -214,11 +214,12 @@ class SpaceStream:
         source = data.get('source') or {}
         return cls(
             raw=data,
-            session_id=data.get('session_id'),
+            # X answers in camelCase today; keep the snake_case names too.
+            session_id=data.get('sessionId') or data.get('session_id'),
             source_location=source.get('location'),
             no_redirect_playback_url=source.get('noRedirectPlaybackUrl'),
             chat_token=data.get('chatToken'),
-            stream_type=source.get('stream_type'),
+            stream_type=source.get('streamType') or source.get('stream_type'),
         )
 
 
