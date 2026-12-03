@@ -113,6 +113,11 @@ auth + join control frames).
 
 Measured chat behaviour against the production chatman:
 
+* **As of November 2026 X returns an empty ``endpoint`` from
+  ``accessChat``** (the web client gets the same answer), so there is no
+  chatman host to talk to: ``chat()`` / ``SpaceChat.connect()`` raise
+  :class:`SpaceError` instead of returning a session that cannot read or
+  send. The points below were measured before that change.
 * **History works for live and recorded replay** — ``chat.history()``
   returns both join/presence events and messages sent while the Space was
   live (message bodies come back with ``type`` 1 = Chat). An ended Space

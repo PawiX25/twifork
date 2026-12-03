@@ -1474,6 +1474,14 @@ class SpaceChat:
         self.room_id = data.get('room_id') or self.room_id
         self.access_token = data.get('access_token') or self.access_token
         self.read_only = bool(data.get('read_only'))
+        if not self.endpoint:
+            # Since November 2026 X answers accessChat with an empty
+            # `endpoint` (the web client gets the same), which leaves
+            # neither history nor the WebSocket reachable.
+            raise SpaceError(
+                'X returned no chat endpoint for this Space; chat history '
+                'and live chat are unavailable'
+            )
         if self.endpoint and self.access_token:
             try:
                 import websockets  # noqa: F401
