@@ -780,8 +780,11 @@ class Poll:
     """Represents a poll associated with a tweet.
     Attributes
     ----------
-    tweet : :class:`Tweet`
-        The tweet associated with the poll.
+    tweet : :class:`Tweet` | None
+        The tweet associated with the poll. None on the poll returned by
+        :meth:`vote`.
+    tweet_id : :class:`str` | None
+        The ID of the tweet associated with the poll.
     id : :class:`str`
         The unique identifier of the poll.
     name : :class:`str`
@@ -801,10 +804,14 @@ class Poll:
     """
 
     def __init__(
-        self, client: Client, data: dict, tweet: Tweet | None = None
+        self, client: Client, data: dict, tweet: Tweet | None = None,
+        tweet_id: str | None = None
     ) -> None:
         self._client = client
         self.tweet = tweet
+        # The poll handed back by vote() has no Tweet object, only the id,
+        # and voting again through it used to fail on `self.tweet.id`.
+        self.tweet_id: str | None = tweet.id if tweet is not None else tweet_id
 
         legacy = data['legacy']
         binding_values = legacy['binding_values']
@@ -881,7 +888,7 @@ class Poll:
         return await self._client.vote(
             choice,
             self.id,
-            self.tweet.id,
+            self.tweet_id,
             self.name
         )
 

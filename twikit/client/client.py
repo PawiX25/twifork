@@ -1693,7 +1693,7 @@ class Client:
             'rest_id': response['card']['url'],
             'legacy': response['card']
         }
-        return Poll(self, card_data, None)
+        return Poll(self, card_data, None, tweet_id)
 
     async def create_tweet(
         self,
