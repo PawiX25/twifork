@@ -5435,8 +5435,9 @@ class Client:
         tweets = {}
 
         for id, tweet_data in global_objects.get('tweets', {}).items():
-            user_id = tweet_data['user_id_str']
-            user = users[user_id]
+            user = users.get(tweet_data.get('user_id_str'))
+            if user is None:
+                continue
             tweet = Tweet(self, build_tweet_data(tweet_data), user)
             tweets[id] = tweet
 
@@ -5449,14 +5450,14 @@ class Client:
                 target_objects = user_actions['targetObjects']
                 if target_objects and 'tweet' in target_objects[0]:
                     tweet_id = target_objects[0]['tweet']['id']
-                    tweet = tweets[tweet_id]
+                    tweet = tweets.get(tweet_id)
                 else:
                     tweet = None
 
                 from_users  = user_actions['fromUsers']
                 if from_users and 'user' in from_users[0]:
                     user_id = from_users[0]['user']['id']
-                    user = users[user_id]
+                    user = users.get(user_id)
                 else:
                     user = None
 
