@@ -56,8 +56,8 @@ class Place:
         ]
 
     async def update(self) -> None:
-        new = self._client.get_place(self.id)
-        await self.__dict__.update(new.__dict__)
+        new = await self._client.get_place(self.id)
+        self.__dict__.update(new.__dict__)
 
     def __repr__(self) -> str:
         return f'<Place id="{self.id}" name="{self.name}">'
