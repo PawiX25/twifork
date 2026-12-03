@@ -46,6 +46,9 @@ class Result(Generic[T]):
     (That is deliberate on X's side: it lets you hold the position and poll
     it later, which is how the notification timeline is meant to be read.)
 
+    A `count` of 0 or less means no limit: the page comes back whole, as
+    large as X made it.
+
     Attributes
     ----------
     next_cursor : :class:`str`
