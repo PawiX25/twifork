@@ -197,11 +197,14 @@ WebRTC voice notes (learned the hard way against the production SFU):
   X's TURN server (``turns:turn.pscp.tv:443``) tears the TLS connection
   down after ~60s, which silently kills the media path and makes the
   SFU drop the publisher. Direct connectivity avoids this entirely.
-* **Publishers subscribe to their own feed.** ``host()`` and ``speak()``
-  attach a second videoroom handle on the same Janus session and join as a
-  subscriber of their own stream (mirroring the web client's ``t8``
-  handle). Without this the backend marks the space
-  ``TimedOut`` after about two minutes even while media flows.
+* **Publishers do not subscribe to their own feed.** ``host()`` and
+  ``speak()`` attach a second videoroom handle on the same Janus session,
+  as the web client does, but subscribe to nothing on it - the web client
+  skips its own feed too. Earlier versions tried and Janus always answered
+  428 "No such feed"; a Space hosted without the attempt stays ``Running``
+  (measured for 234 s with audio flowing). Do not subscribe to your own
+  feed by hand either: the offer Janus answers with stops the outgoing
+  audio.
 * **Pace your audio track.** aiortc sends RTP as fast as
   ``AudioStreamTrack.recv()`` yields frames — it does not pace in real
   time. A naive track that returns 20ms frames back-to-back plays back

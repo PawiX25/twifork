@@ -1255,13 +1255,19 @@ class SpaceVoiceSession:
         await self.janus.create()
         await self.janus.attach()
 
-        # Hosts must also attach a SECOND videoroom handle on the SAME
-        # session and subscribe to their own feed (the web client's t8
-        # handle). Without it the backend marks the space TimedOut after
-        # ~2 minutes even while the media is flowing. NOTE: only the main
-        # handle long-polls the session — a second poller on the same
-        # session steals events (the SDP answer gets lost and ICE stays
-        # "new"). The main poller dispatches by `sender` handle id.
+        # Publishers also attach a SECOND videoroom handle on the SAME
+        # session, as the web client does (its subscriber handle, for the
+        # other speakers' audio). Nothing is subscribed on it here, and
+        # in particular not our own feed: the web client skips that one
+        # explicitly. Joining it before the offer always failed with Janus
+        # 428 "No such feed"; joining it once the feed is up succeeds, and
+        # the offer Janus then sends lands on the publisher connection and
+        # stops the outgoing audio (measured: RTP froze at once). A Space
+        # hosted without it stays Running (measured for 234 s).
+        # NOTE: only the main handle long-polls the session — a second
+        # poller on the same session steals events (the SDP answer gets
+        # lost and ICE stays "new"). The main poller dispatches by
+        # `sender` handle id.
         self._subscriber_handle: JanusClient | None = None
         if as_publisher:
             janus2 = JanusClient(
@@ -1309,18 +1315,9 @@ class SpaceVoiceSession:
                         raise
             await self.janus.join_as_publisher(self.display or '')
             try:
-                publisher_id = await self.wait_for_publisher_id(timeout=15)
+                await self.wait_for_publisher_id(timeout=15)
             except asyncio.TimeoutError:
-                publisher_id = None
-            # Subscribe to our own feed on the second handle (keeps the
-            # space from being timed out by the backend).
-            if self._subscriber_handle is not None and publisher_id is not None:
-                try:
-                    await self._subscriber_handle.join_as_subscriber(
-                        [{'feed': publisher_id, 'mid': '0'}]
-                    )
-                except SpaceError:
-                    pass
+                pass
             if audio_track is not None:
                 # The web client adds its audio track with an explicit
                 # 'sendonly' transceiver direction; aiortc's addTrack()
@@ -2086,8 +2083,7 @@ class Spaces:
         live audio is needed.
 
         The full web-client host flow is applied: attach a second
-        videoroom handle and subscribe to the host's own feed (prevents
-        the backend from timing the space out), TURN-less direct ICE by
+        videoroom handle, TURN-less direct ICE by
         default (X's TURN tears down after ~60s), then best-effort
         ``unmuteSpeaker`` + ``stream/publish`` after the SDP offer.
         """
