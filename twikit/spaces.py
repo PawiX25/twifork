@@ -429,9 +429,9 @@ class ProxseeApi:
         }
         # The bare path (no `twitter/` prefix) is what both the web client and
         # the current proxsee API expect. Browser-ish headers are required;
-        # without them proxsee answers 400. Do NOT send `direct` — its
-        # presence breaks the request (400) even though the web bundle still
-        # carries it.
+        # without them proxsee answers 400. The web bundle also sends
+        # `direct`; it used to break the request (400) and is left out,
+        # although proxsee accepts it again as of November 2026.
         headers = self._headers()
         resp = await self._http.post(
             f'{PROXSEE_HOST}/api/v2/loginTwitterToken',
@@ -475,9 +475,10 @@ class ProxseeApi:
         await self.login()
         # The proxsee API serves every endpoint under the bare `/api/v2/`
         # prefix. The web bundle builds a `twitter/` prefix from the stored
-        # userType, but current responses carry no `type` field, so userType
-        # stays unset and every call goes to the bare path — the prefixed
-        # variants 404/401 (turnServers is the measured example).
+        # userType. Responses once carried no `type` field and the prefixed
+        # variants answered 404/401 (turnServers was the measured example);
+        # login now returns `"type": "Periscope"` and `twitter/accessChat`
+        # answers 200 too, but the bare path keeps working everywhere.
         return await self._http.post(
             f'{PROXSEE_HOST}/api/v2/{endpoint}',
             json_data=self._body(payload),
