@@ -3469,6 +3469,11 @@ class Client:
         >>> await client.edit_bookmark_folder('123456789', 'MyFolder')
         """
         response, _ = await self.gql.edit_bookmark_folder(folder_id, name)
+        errors = fatal_errors(response, 'bookmark_collection_update')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to edit the bookmark folder.')
+            )
         return BookmarkFolder(self, response['data']['bookmark_collection_update'])
 
     async def delete_bookmark_folder(self, folder_id: str) -> Response:
@@ -5111,6 +5116,11 @@ class Client:
         >>> await client.add_list_member('list id', 'user id')
         """
         response, _ = await self.gql.list_add_member(list_id, user_id)
+        errors = fatal_errors(response, 'list')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to add the list member.')
+            )
         return List(self, response['data']['list'])
 
     async def remove_list_member(self, list_id: str, user_id: str) -> List:
@@ -5865,6 +5875,11 @@ class Client:
             The joined community.
         """
         response, _ = await self.gql.join_community(community_id)
+        errors = fatal_errors(response, 'community_join')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to join the community.')
+            )
         community_data = response['data']['community_join']
         community_data['rest_id'] = community_data['id_str']
         return Community(self, community_data)
@@ -5884,6 +5899,11 @@ class Client:
             The left community.
         """
         response, _ = await self.gql.leave_community(community_id)
+        errors = fatal_errors(response, 'community_leave')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to leave the community.')
+            )
         community_data = response['data']['community_leave']
         community_data['rest_id'] = community_data['id_str']
         return Community(self, community_data)
