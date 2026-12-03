@@ -230,7 +230,8 @@ class AnimatedGif(Media):
 
     @property
     def streams(self) -> list:
-        return [Stream(self._client, stream_data) for stream_data in self.video_info.get('variants')]
+        variants = (self.video_info or {}).get('variants') or []
+        return [Stream(self._client, stream_data) for stream_data in variants]
 
 
 class Video(Media):
@@ -277,12 +278,12 @@ class Video(Media):
 
     @property
     def _streams(self) -> list:
-        return self.video_info.get('variants')
+        return (self.video_info or {}).get('variants') or []
 
     @property
     def streams(self) -> list[Stream]:
         video_streams = filter(
-            lambda x: x['content_type'].startswith('video'),
+            lambda x: x.get('content_type', '').startswith('video'),
             self._streams
         )
         return [Stream(self._client, stream_data) for stream_data in video_streams]
@@ -293,7 +294,7 @@ class Video(Media):
             return self._playlist
         m3u8_stream = next(
             filter(
-                lambda x: x['content_type'] == 'application/x-mpegURL',
+                lambda x: x.get('content_type') == 'application/x-mpegURL',
                 self._streams
             ),
             None
