@@ -2522,7 +2522,8 @@ class Client:
         Returns
         -------
         list[:class:`Tweet`]
-            List of tweets.
+            List of tweets. Deleted or otherwise unavailable tweets are
+            left out.
 
         Examples
         --------
@@ -2532,10 +2533,19 @@ class Client:
         [<Tweet id="1111111111">, <Tweet id="1111111112">, <Tweet id="111111113">]
         """
         response, _ = await self.gql.tweet_results_by_rest_ids(ids)
+        # An id X cannot parse sinks the whole batch: no `data`, only errors.
+        errors = fatal_errors(response, 'tweetResult')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to retrieve the tweets.')
+            )
         tweet_results = (response.get('data') or {}).get('tweetResult') or []
         results = []
         for tweet_result in tweet_results:
-            results.append(tweet_from_data(self, tweet_result))
+            tweet = tweet_from_data(self, tweet_result)
+            # A deleted or unavailable id comes back as an empty result.
+            if tweet is not None:
+                results.append(tweet)
         return results
 
     async def get_scheduled_tweets(self) -> list[ScheduledTweet]:
