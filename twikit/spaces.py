@@ -28,6 +28,7 @@ import random
 import re
 import string
 import time
+import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, AsyncIterator
 
@@ -1959,7 +1960,7 @@ class Spaces:
         self,
         space: Space | str,
         *,
-        as_speaker: bool = False,
+        as_speaker: bool | None = None,
         join_as_admin: bool = False,
         should_auto_join: bool = True,
     ) -> dict:
@@ -1969,7 +1970,16 @@ class Spaces:
 
         The broadcast_id used here is the X space id (AudioSpaceById
         `rest_id`); the chatman endpoint maps it to the proxsee broadcast.
+
+        ``as_speaker`` is deprecated: it never had an effect - the request
+        is the same either way - and will be removed.
         """
+        if as_speaker is not None:
+            warnings.warn(
+                'join(as_speaker=...) has no effect and will be removed.',
+                DeprecationWarning,
+                stacklevel=2,
+            )
         space_id = await self._ensure_chatman(space)
         return await self.chatman.join_as_speaker(
             space_id,
@@ -2002,7 +2012,7 @@ class Spaces:
         with a fresh session is not needed and may be rejected).
         """
         if session_uuid is None:
-            joined = await self.join(space, as_speaker=True, **join_kwargs)
+            joined = await self.join(space, **join_kwargs)
             session_uuid = joined.get('session_uuid')
         if not session_uuid:
             raise SpaceError(f'no session_uuid for speak() on {space}')
@@ -2177,7 +2187,7 @@ class Spaces:
             session = None
             try:
                 joined = await self.join(
-                    space, as_speaker=False, should_auto_join=True
+                    space, should_auto_join=True
                 )
                 session_uuid = joined.get('session_uuid')
                 if not session_uuid and joined.get('can_auto_join') is False:
@@ -2329,9 +2339,21 @@ class Spaces:
         )
 
     async def add_admin(
-        self, space_id: str, user_id: str, session_uuid: str = ''
+        self, space_id: str, user_id: str, session_uuid: str | None = None
     ) -> dict:
-        """Promote a participant to co-host."""
+        """
+        Promote a participant to co-host.
+
+        ``session_uuid`` is deprecated: it is not part of the request and
+        will be removed.
+        """
+        if session_uuid is not None:
+            warnings.warn(
+                'add_admin(session_uuid=...) has no effect and will be '
+                'removed.',
+                DeprecationWarning,
+                stacklevel=2,
+            )
         await self._ensure_chatman(space_id)
         return await self.chatman.add_admin(space_id, user_id)
 
