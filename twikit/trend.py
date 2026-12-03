@@ -12,8 +12,9 @@ class Trend:
     ----------
     name : :class:`str`
         The name of the trending topic.
-    tweets_count : :class:`int`
-        The count of tweets associated with the trend.
+    tweets_count : :class:`str` | None
+        The tweet count as the text X puts in the trend metadata, not
+        parsed into a number. Often None.
     domain_context : :class:`str`
         The context or domain associated with the trend.
     grouped_trends : :class:`list`[:class:`str`]
