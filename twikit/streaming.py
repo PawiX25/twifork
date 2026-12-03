@@ -195,9 +195,11 @@ def _event_from_data(name: str, data: dict) -> StreamEventType:
 
 
 def _payload_from_data(data: dict) -> Payload:
+    # An event type this version does not know must not end the stream.
     events = {
         name: _event_from_data(name, data)
         for (name, data) in data.items()
+        if name in Payload._fields
     }
     return Payload(**events)
 
