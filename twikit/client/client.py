@@ -4356,9 +4356,11 @@ class Client:
         ----------
         message_id : :class:`str`
             The ID of the message to which the reaction emoji will be added.
-            Group ID ('00000000') or partner_ID-your_ID ('00000000-00000001')
         conversation_id : :class:`str`
             The ID of the conversation containing the message.
+            Group ID ('00000000') or, for a one-to-one conversation, both
+            user IDs joined with a dash, smaller ID first as X stores it
+            ('00000000-00000001'), the same as :attr:`Conversation.id`.
         emoji : :class:`str`
             The emoji to be added as a reaction.
 
@@ -4392,7 +4394,9 @@ class Client:
             The ID of the message from which to remove the reaction.
         conversation_id : :class:`str`
             The ID of the conversation where the message is located.
-            Group ID ('00000000') or partner_ID-your_ID ('00000000-00000001')
+            Group ID ('00000000') or, for a one-to-one conversation, both
+            user IDs joined with a dash, smaller ID first as X stores it
+            ('00000000-00000001'), the same as :attr:`Conversation.id`.
         emoji : :class:`str`
             The emoji to remove as a reaction.
 
