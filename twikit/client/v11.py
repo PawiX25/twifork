@@ -69,6 +69,9 @@ class V11Client:
         headers = self.base._base_headers
         headers.pop('X-Twitter-Active-User', None)
         headers.pop('X-Twitter-Auth-Type', None)
+        # Only GuestClient carries one, and when it re-activates the token
+        # it holds is the dead one being replaced.
+        headers.pop('X-Guest-Token', None)
         return await self.base.post(
             Endpoint.GUEST_ACTIVATE,
             headers=headers,

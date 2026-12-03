@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import warnings
 from functools import partial
@@ -57,11 +58,28 @@ def tweet_from_data(client: GuestClient, data: dict) -> Tweet:
     return Tweet(client, tweet_data, User(client, user_data))
 
 
+def _is_bad_guest_token(response: Response) -> bool:
+    """Whether X refused the request because the guest token is dead."""
+    if response.status_code != 403:
+        return False
+    try:
+        errors = response.json().get('errors')
+    except (json.decoder.JSONDecodeError, AttributeError):
+        return False
+    return isinstance(errors, list) and any(
+        isinstance(error, dict) and error.get('code') == 239
+        for error in errors
+    )
+
+
 class GuestClient:
     """
     A client for interacting with the Twitter API as a guest.
     This class is used for interacting with the Twitter API
     without requiring authentication.
+
+    The guest token expires when it goes unused for a couple of hours; the
+    client fetches a new one and repeats the request when X reports that.
 
     Parameters
     ----------
@@ -101,6 +119,7 @@ class GuestClient:
                             'AppleWebKit/537.36 (KHTML, like Gecko) '
                             'Chrome/122.0.0.0 Safari/537.36')
         self._guest_token: str | None = None  # set when activate method is called
+        self._refresh_lock = asyncio.Lock()
         self.gql = GQLClient(self)
         self.v11 = V11Client(self)
         # Guests only ever see the logged-out app, which carries its keys
@@ -156,6 +175,30 @@ class GuestClient:
         headers['X-Client-Transaction-Id'] = tid
 
         response = await self.http.request(method, url, headers=headers, **kwargs)
+
+        # A guest token dies after roughly two and a half hours without use
+        # and X then answers 403, code 239. Fetch a new one and repeat the
+        # request once instead of leaving every long-running caller to do it.
+        sent_token = next(
+            (v for k, v in headers.items() if k.lower() == 'x-guest-token'),
+            None
+        )
+        if sent_token is not None and _is_bad_guest_token(response):
+            async with self._refresh_lock:
+                # A concurrent request may have replaced the token already.
+                if self._guest_token == sent_token:
+                    await self.activate()
+            for key in list(headers):
+                if key.lower() == 'x-guest-token':
+                    headers[key] = self._guest_token
+            headers['X-Client-Transaction-Id'] = (
+                self.client_transaction.generate_transaction_id(
+                    method=method, path=urlparse(url).path
+                )
+            )
+            response = await self.http.request(
+                method, url, headers=headers, **kwargs
+            )
 
         try:
             response_data = response.json()
