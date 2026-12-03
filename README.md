@@ -69,6 +69,8 @@ Some X endpoints reject the default `httpx` TLS fingerprint with a `403` (HTML) 
 client = Client('en-US', impersonate='chrome124')
 ```
 
+`GuestClient` takes the same option; it is off by default there too.
+
 ## Quick start
 
 > **Log in with cookies, not with a password.**

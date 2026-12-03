@@ -7,7 +7,7 @@ from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from httpx import AsyncClient, AsyncHTTPTransport, Response
+from httpx import AsyncClient, AsyncHTTPTransport, Request, Response
 from httpx._utils import URLPattern
 
 from ..client.gql import GQLClient
@@ -58,6 +58,15 @@ def tweet_from_data(client: GuestClient, data: dict) -> Tweet:
     return Tweet(client, tweet_data, User(client, user_data))
 
 
+class _TransactionSession:
+    """Session for the transaction handshake, routed through _send."""
+    def __init__(self, client: GuestClient) -> None:
+        self._client = client
+
+    async def request(self, method: str = 'GET', url: str = '', **kwargs):
+        return await self._client._send(method, url, **kwargs)
+
+
 def _is_bad_guest_token(response: Response) -> bool:
     """Whether X refused the request because the guest token is dead."""
     if response.status_code != 403:
@@ -88,6 +97,12 @@ class GuestClient:
     proxy : :class:`str` | None, default=None
         The proxy server URL to use for request
         (e.g., 'http://0.0.0.0:0000').
+    impersonate : :class:`str` | None, default=None
+        Browser whose TLS fingerprint to present (e.g., 'chrome124'), as in
+        :class:`.Client`. Needs the optional ``curl_cffi`` backend
+        (``pip install twifork[impersonate]``). Off by default; turn it on
+        when X answers 403 to requests that are otherwise valid, which
+        :func:`get_user_by_id` does to httpx built against an older OpenSSL.
 
     Examples
     --------
@@ -99,6 +114,7 @@ class GuestClient:
         self,
         language: str = 'en-US',
         proxy: str | None = None,
+        impersonate: str | None = None,
         **kwargs
     ) -> None:
         if 'proxies' in kwargs:
@@ -113,6 +129,11 @@ class GuestClient:
         # swapped in a bare transport and dropped them.
         self.http = AsyncClient(proxy=proxy, **kwargs)
         self.language = language
+        self._impersonate = impersonate
+        self._curl_session = None
+        if impersonate is not None:
+            from curl_cffi.requests import AsyncSession
+            self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
 
         self._token = TOKEN
         self._user_agent = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -132,13 +153,60 @@ class GuestClient:
 
         Media and Stream reach for this to fetch binaries; without it every
         guest-side download died with AttributeError instead of returning
-        bytes. Unlike the logged-in client this is plain httpx - GuestClient
-        has no impersonate option, so there is no curl_cffi branch to route
-        through.
+        bytes. Goes through curl_cffi when ``impersonate=`` is set and
+        through plain httpx otherwise.
 
         :meta private:
         """
-        return await self.http.request(method, url, **kwargs)
+        if self._curl_session is None:
+            return await self.http.request(method, url, **kwargs)
+        forwarded = {
+            key: kwargs[key] for key in (
+                'headers', 'params', 'data', 'json', 'timeout'
+            ) if key in kwargs
+        }
+        # httpx does not follow redirects unless asked, curl_cffi does.
+        forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
+        # The httpx jar stays the only one: send what belongs to this host,
+        # take back what the response changed, and leave curl's jar empty.
+        sent = self._cookies_for(url)
+        r = await self._curl_session.request(
+            method, url, cookies=sent, **forwarded
+        )
+        for cookie in r.cookies.jar:
+            if sent.get(cookie.name) == cookie.value:
+                continue
+            self.http.cookies.set(
+                cookie.name, cookie.value, domain=cookie.domain or ''
+            )
+        self._curl_session.cookies.clear()
+        # curl_cffi already decompressed the body.
+        resp_headers = {
+            k: v for k, v in r.headers.items()
+            if k.lower() not in ('content-encoding', 'content-length')
+        }
+        return Response(
+            status_code=r.status_code,
+            headers=resp_headers,
+            content=r.content,
+            request=Request(method, url),
+        )
+
+    def _cookies_for(self, url: str) -> dict:
+        """Cookies from the jar that belong to this URL's host."""
+        host = urlparse(url).hostname or ''
+        cookies = {}
+        for cookie in self.http.cookies.jar:
+            domain = cookie.domain or ''
+            if not domain:
+                cookies[cookie.name] = cookie.value
+            elif domain.startswith('.'):
+                base = domain[1:]
+                if host == base or host.endswith('.' + base):
+                    cookies[cookie.name] = cookie.value
+            elif host == domain:
+                cookies[cookie.name] = cookie.value
+        return cookies
 
     async def request(
         self,
@@ -162,7 +230,10 @@ class GuestClient:
                 'Referer': f'https://{DOMAIN}',
                 'User-Agent': self._user_agent
             }
-            await self.client_transaction.init(self.http, ct_headers)
+            # Through _send, so impersonate= covers the handshake as well.
+            await self.client_transaction.init(
+                _TransactionSession(self), ct_headers
+            )
             # Assigning a bare dict strips every domain, and httpx sends a
             # domain-less cookie to *every* host - the guest token would ride
             # along to abs.twimg.com and anywhere else contacted afterwards.
@@ -174,7 +245,7 @@ class GuestClient:
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
         headers['X-Client-Transaction-Id'] = tid
 
-        response = await self.http.request(method, url, headers=headers, **kwargs)
+        response = await self._send(method, url, headers=headers, **kwargs)
 
         # A guest token dies after roughly two and a half hours without use
         # and X then answers 403, code 239. Fetch a new one and repeat the
@@ -196,7 +267,7 @@ class GuestClient:
                     method=method, path=urlparse(url).path
                 )
             )
-            response = await self.http.request(
+            response = await self._send(
                 method, url, headers=headers, **kwargs
             )
 
