@@ -32,6 +32,8 @@ class StreamingSession:
         self.topics = topics
         self.auto_reconnect = auto_reconnect
         self.subscription_ttl_millis: int | None = None
+        self._renewer: asyncio.Task | None = None
+        self._closed = False
 
     async def reconnect(self) -> tuple[str, Payload]:
         """
@@ -102,16 +104,50 @@ class StreamingSession:
         )
 
     async def __aiter__(self) -> AsyncGenerator[tuple[str, Payload]]:
-        renewer = asyncio.create_task(self._renew_subscriptions())
+        renewer = self._renewer = asyncio.create_task(self._renew_subscriptions())
         try:
             while True:
                 async for event in self._stream:
+                    if self._closed:
+                        break
                     yield event
-                if not self.auto_reconnect:
+                if not self.auto_reconnect or self._closed:
+                    await self._stream.aclose()
                     break
                 yield await self.reconnect()
         finally:
             renewer.cancel()
+
+    async def close(self) -> None:
+        """
+        Closes the streaming connection.
+
+        Note
+        ----
+        Called while another task is waiting on the stream, the connection
+        is released when the next line arrives, not immediately.
+
+        Examples
+        --------
+        >>> async with await client.get_streaming_session(topics) as session:
+        ...     async for topic, payload in session:
+        ...         ...
+        """
+        self._closed = True
+        if self._renewer is not None:
+            self._renewer.cancel()
+        try:
+            await self._stream.aclose()
+        except RuntimeError:
+            # Another task is waiting on the stream right now; it closes
+            # the connection itself when the next line arrives.
+            pass
+
+    async def __aenter__(self) -> StreamingSession:
+        return self
+
+    async def __aexit__(self, *args) -> None:
+        await self.close()
 
     def __repr__(self) -> str:
         return f'<StreamingSession id="{self.id}">'
