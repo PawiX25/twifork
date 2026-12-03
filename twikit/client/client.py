@@ -4432,6 +4432,12 @@ class Client:
         :class:`httpx.Response`
             Response returned from twitter api.
 
+        Note
+        ----
+        The message is removed for the logged in account only. X answers
+        ``"Done"`` for an ID that matches no message too, so a success does
+        not prove anything was deleted.
+
         Examples
         --------
         >>> await client.delete_dm('0000000000')
