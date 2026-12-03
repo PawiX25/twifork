@@ -56,10 +56,6 @@ class Result(Generic[T]):
         surplus - see the warning above.
     previous_cursor : :class:`str`
         Cursor used to obtain the previous result.
-    token : :class:`str`
-        Alias of `next_cursor`.
-    cursor : :class:`str`
-        Alias of `next_cursor`.
     """
 
     def __init__(
