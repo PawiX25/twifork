@@ -69,7 +69,6 @@ from ..utils import (
     httpx_transport_to_url,
     subobject
 )
-from ..x_client_transaction.utils import handle_x_migration
 from ..x_client_transaction import ClientTransaction
 from .gql import GQLClient
 from .v11 import V11Client
