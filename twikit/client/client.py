@@ -1447,9 +1447,10 @@ class Client:
             It can be either a file path or bytes of the media content.
         wait_for_completion : :class:`bool`, default=False
             Whether to wait for the completion of the media upload process.
-        status_check_interval : :class:`float`, default=1.0
+        status_check_interval : :class:`float`, default=None
             The interval (in seconds) to check the status of the
-            media upload process.
+            media upload process. By default the wait X suggests in
+            ``check_after_secs`` is used.
         media_type : :class:`str`, default=None
             The MIME type of the media.
             If not specified, it will be guessed from the source.
