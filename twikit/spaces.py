@@ -363,10 +363,12 @@ class _Http:
     @staticmethod
     def _check(resp: httpx.Response, url: str) -> dict:
         if resp.status_code >= 400:
-            raise SpaceError(
+            error = SpaceError(
                 f'{url} returned HTTP {resp.status_code}: '
                 f'{resp.text[:300]}'
             )
+            error.status_code = resp.status_code
+            raise error
         try:
             return resp.json()
         except json.JSONDecodeError:
@@ -381,6 +383,9 @@ class _Http:
 
 class SpaceError(Exception):
     """Raised for any Spaces API failure."""
+
+    #: HTTP status of the refused request, when the failure was one.
+    status_code: int | None = None
 
 
 class ProxseeAuthError(SpaceError):
@@ -479,6 +484,20 @@ class ProxseeApi:
         # variants answered 404/401 (turnServers was the measured example);
         # login now returns `"type": "Periscope"` and `twitter/accessChat`
         # answers 200 too, but the bare path keeps working everywhere.
+        try:
+            return await self._http.post(
+                f'{PROXSEE_HOST}/api/v2/{endpoint}',
+                json_data=self._body(payload),
+                headers=self._headers(),
+            )
+        except SpaceError as error:
+            if error.status_code != 401:
+                raise
+        # proxsee answers 401 to a cookie it no longer knows, and the one
+        # from login() was kept for the life of the client. Log in again
+        # and repeat the call once.
+        self._token = None
+        await self.login()
         return await self._http.post(
             f'{PROXSEE_HOST}/api/v2/{endpoint}',
             json_data=self._body(payload),
