@@ -6228,8 +6228,14 @@ class Client:
         # recursion limit), and any transport-level `HTTPError`. Anything
         # else (unexpected JSON, auth issues, programming errors) keeps
         # propagating so real bugs surface.
+        # The lookup goes through request() as well, which records its own
+        # response headers; keep the ones from the 429 that sent us here so
+        # rate_limit_reset/remaining describe the endpoint that was limited.
+        response_headers = self._response_headers
         try:
             response, _ = await self.v11.user_state(check_user_state=False)
             return response['userState']
         except (TooManyRequests, HTTPError):
             return 'normal'
+        finally:
+            self._response_headers = response_headers
