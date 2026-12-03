@@ -5940,10 +5940,27 @@ class Client:
 
         async with self.http.stream('GET', url, params=params, headers=headers, timeout=None) as response:
             self._remove_duplicate_ct0_cookie()
+            # A dead session answers 401 with a JSON error body, which used
+            # to surface as KeyError: 'payload' on the first line.
+            if response.status_code >= 400:
+                await response.aread()
+                message = f'status: {response.status_code}, message: "{response.text}"'
+                exception = {
+                    400: BadRequest,
+                    401: Unauthorized,
+                    403: Forbidden,
+                    404: NotFound,
+                    429: TooManyRequests
+                }.get(response.status_code)
+                if exception is None:
+                    exception = ServerError if response.status_code >= 500 else TwitterException
+                raise exception(message, headers=response.headers)
             async for line in response.aiter_lines():
                 try:
                     data = json.loads(line)
                 except json.JSONDecodeError:
+                    continue
+                if not isinstance(data, dict) or 'payload' not in data:
                     continue
                 payload = _payload_from_data(data['payload'])
                 yield data.get('topic'), payload
