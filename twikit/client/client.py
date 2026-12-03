@@ -413,9 +413,6 @@ class Client:
             else:
                 raise TwitterException(message, headers=response.headers)
 
-        if status_code == 200:
-            return response_data, response
-
         return response_data, response
 
     async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
