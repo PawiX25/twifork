@@ -2523,7 +2523,9 @@ class Client:
         -------
         list[:class:`Tweet`]
             List of tweets. Deleted or otherwise unavailable tweets are
-            left out.
+            left out, so the list can be shorter than `ids`: pair the
+            results with what was asked for by :attr:`Tweet.id`, not by
+            position.
 
         Examples
         --------
