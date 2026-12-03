@@ -6057,10 +6057,10 @@ class Client:
         subscribe: set[str] | None = None,
         unsubscribe: set[str] | None = None
     ) -> Payload:
-        if subscribe is None:
-            subscribe = set()
-        if unsubscribe is None:
-            unsubscribe = set()
+        # Normalise before the request: a list used to go out to X and only
+        # then fail on `set |= list`, leaving the local topics stale.
+        subscribe = set(subscribe or ())
+        unsubscribe = set(unsubscribe or ())
 
         response, _ = await self.v11.live_pipeline_update_subscriptions(
             session.id, ','.join(subscribe), ','.join(unsubscribe)
