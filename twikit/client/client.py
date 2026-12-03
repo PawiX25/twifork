@@ -4868,14 +4868,15 @@ class Client:
         Parameters
         ----------
         group_id : :class:`str`
-            ID of the group to be renamed.
+            ID of the group to be renamed. Only group conversations have a
+            name: a one-to-one conversation answers 401 (code 61).
         name : :class:`str`
-            New name.
+            New name. An empty string removes the name.
 
         Returns
         -------
         :class:`httpx.Response`
-            Response returned from twitter api.
+            Response returned from twitter api (204, empty body).
         """
         _, response = await self.v11.conversation_update_name(group_id, name)
         return response
