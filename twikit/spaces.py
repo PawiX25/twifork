@@ -598,10 +598,12 @@ class ChatmanApi:
     the Space in the body.
     """
 
-    def __init__(self, client: 'Client'):
+    def __init__(self, client: 'Client', proxsee: ProxseeApi | None = None):
         self._client = client
         self._http = _Http()
-        self._proxsee = ProxseeApi(client)
+        # Share the facade's proxsee session: a private one logged in a
+        # second time and its HTTP client was never closed.
+        self._proxsee = proxsee or ProxseeApi(client)
         self._guest_service_token: str | None = None
         self._chat_access_token: str | None = None
         self._initialized = False
@@ -1644,7 +1646,7 @@ class Spaces:
     def __init__(self, client: 'Client'):
         self._client = client
         self.proxsee = ProxseeApi(client)
-        self.chatman = ChatmanApi(client)
+        self.chatman = ChatmanApi(client, self.proxsee)
         self._http = _Http()
         self._host_sessions: dict[str, str] = {}
 
