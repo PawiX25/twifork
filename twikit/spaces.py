@@ -1353,6 +1353,19 @@ class SpaceVoiceSession:
             raise SpaceError(
                 f'{role} WebRTC/DTLS negotiation timed out'
             )
+        if as_publisher and audio_track is not None:
+            # aiortc turns an encoder failure (a frame that is not s16 mono
+            # or stereo) into a logged warning and stops the track, so the
+            # Space stays connected and silent. It happens on the first
+            # frame, right after the connection comes up.
+            await asyncio.sleep(1)
+            if getattr(audio_track, 'readyState', 'live') == 'ended':
+                await self.close()
+                raise SpaceError(
+                    'the audio track stopped right after connecting: aiortc '
+                    'could not encode it. Yield s16 mono or stereo '
+                    'AudioFrames (48 kHz, 960 samples per 20 ms frame).'
+                )
 
     def _resolve_publisher(self, pid: int):
         self.publisher_id = pid
