@@ -2084,7 +2084,8 @@ class Spaces:
         session_uuid = host_details.get('session_uuid') or ''
         if session_uuid:
             self._host_sessions[broadcast_id] = session_uuid
-        await self.chatman.initialize(host_details.get('access_token') or '')
+        # None leaves a chat token chatman already holds in place.
+        await self.chatman.initialize(host_details.get('access_token') or None)
 
         session = SpaceVoiceSession(
             janus_url=host_details.get('webrtc_gw_url') or '',
