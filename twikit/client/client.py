@@ -85,7 +85,9 @@ def _check_media_ids(media_ids) -> None:
         )
 
 
-def _raise_for_refusal(response: dict, message: str) -> None:
+def _raise_for_refusal(
+    response: dict, message: str, already_done: tuple[int, ...] = ()
+) -> None:
     """
     Raises when X refused a mutation but still answered 200.
 
@@ -93,8 +95,19 @@ def _raise_for_refusal(response: dict, message: str) -> None:
     measured on deleting someone else's tweet (183), unknown ids (144, 34),
     bookmark folders without Premium (37) and ids it cannot parse - so the
     HTTP status alone reads every refusal as a success.
+
+    `already_done` lists the codes X uses to say the tweet is in the
+    requested state already (139 for a like or a bookmark, 327 for a
+    retweet). That is the outcome the caller asked for, and X itself answers
+    "Done" when a like, bookmark or retweet is removed twice, so these are
+    not raised.
     """
     errors = fatal_errors(response)
+    if errors and all(
+        isinstance(error, dict) and error.get('code') in already_done
+        for error in errors
+    ):
+        return
     if errors:
         raise_exceptions_from_response(errors)
         raise TwitterException(errors[0].get('message', message))
@@ -3167,7 +3180,8 @@ class Client:
 
     async def favorite_tweet(self, tweet_id: str) -> Response:
         """
-        Favorites a tweet.
+        Favorites a tweet. Liking a tweet that is already liked is not an
+        error.
 
         Parameters
         ----------
@@ -3189,7 +3203,7 @@ class Client:
         .unfavorite_tweet
         """
         data, response = await self.gql.favorite_tweet(tweet_id)
-        _raise_for_refusal(data, 'Failed to like the tweet.')
+        _raise_for_refusal(data, 'Failed to like the tweet.', (139,))
         return response
 
     async def unfavorite_tweet(self, tweet_id: str) -> Response:
@@ -3220,7 +3234,8 @@ class Client:
 
     async def retweet(self, tweet_id: str) -> Response:
         """
-        Retweets a tweet.
+        Retweets a tweet. Retweeting a tweet that is already retweeted is
+        not an error.
 
         Parameters
         ----------
@@ -3250,7 +3265,7 @@ class Client:
         .delete_retweet
         """
         data, response = await self.gql.retweet(tweet_id)
-        _raise_for_refusal(data, 'Failed to retweet.')
+        _raise_for_refusal(data, 'Failed to retweet.', (327,))
         return response
 
     async def delete_retweet(self, tweet_id: str) -> Response:
@@ -3297,7 +3312,8 @@ class Client:
         self, tweet_id: str, folder_id: str | None = None
     ) -> Response:
         """
-        Adds the tweet to bookmarks.
+        Adds the tweet to bookmarks. Bookmarking a tweet that is already
+        bookmarked is not an error.
 
         Parameters
         ----------
@@ -3320,7 +3336,7 @@ class Client:
             data, response = await self.gql.create_bookmark(tweet_id)
         else:
             data, response = await self.gql.bookmark_tweet_to_folder(tweet_id, folder_id)
-        _raise_for_refusal(data, 'Failed to bookmark the tweet.')
+        _raise_for_refusal(data, 'Failed to bookmark the tweet.', (139,))
         return response
 
     async def delete_bookmark(self, tweet_id: str) -> Response:
