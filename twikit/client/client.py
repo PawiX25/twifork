@@ -808,12 +808,21 @@ class Client:
         Note
         ----
         X invalidates the session's ``auth_token`` on its side straight away,
-        but the cookies stay in this client's jar. Do not save them
-        afterwards, and discard any cookie file holding them: a client
-        loaded from it gets InvalidSession until you log in again in a
-        browser.
+        so the cookies are dropped from this client as well: afterwards
+        :func:`get_cookies` is empty and the client is logged out until
+        :func:`set_cookies` or :func:`load_cookies` gives it a new session.
+        A cookie file saved before the call holds the dead session - discard
+        it, a client loaded from it gets InvalidSession. If X refuses the
+        logout the exception is raised and the cookies are left alone.
         """
         response, _ = await self.v11.account_logout()
+        # Left in the jar they looked like a session, got saved by
+        # save_cookies() and answered InvalidSession on every later call.
+        self.http.cookies.clear()
+        if self._curl_session is not None:
+            self._curl_session.cookies.clear()
+        self._user_id = None
+        self.client_transaction.reset()
         return response
 
     async def unlock(self) -> None:
