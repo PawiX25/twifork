@@ -185,8 +185,8 @@ class GroupMessage(Message):
         The timestamp of the message.
     text : :class:`str`
         The text content of the message.
-    attachment : :class:`str`
-        The media URL associated with any attachment in the message.
+    attachment : :class:`dict` | None
+        Attachment information.
     group_id : :class:`str`
         The ID of the group.
     """
