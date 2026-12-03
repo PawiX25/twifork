@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
+from ..geo import Place
 from ..media import MEDIA_TYPE, _media_from_data
-from ..utils import find_dict, subobject
+from ..utils import find_dict, subobject, timestamp_to_datetime
 from .user import User
 
 if TYPE_CHECKING:
@@ -229,6 +231,15 @@ class Tweet:
                 'url' in binding_values['thumbnail_image_original']['image_value']
             ):
                 self.thumbnail_url = binding_values['thumbnail_image_original']['image_value']['url']
+
+    @property
+    def created_at_datetime(self) -> datetime:
+        return timestamp_to_datetime(self.created_at)
+
+    @property
+    def place(self) -> Place | None:
+        if self._place_data:
+            return Place(self._client, self._place_data)
 
     @property
     def media(self) -> list[MEDIA_TYPE]:
