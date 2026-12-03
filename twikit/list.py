@@ -131,6 +131,12 @@ class List:
         """
         return await self._client.delete_list_banner(self.id)
 
+    async def delete(self) -> Response:
+        """
+        Deletes the list.
+        """
+        return await self._client.delete_list(self.id)
+
     async def edit(
         self,
         name: str | None = None,
