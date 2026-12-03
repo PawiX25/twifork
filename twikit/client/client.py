@@ -842,6 +842,16 @@ class Client:
         """
         Unlocks the account using the provided CAPTCHA solver.
 
+        Note
+        ----
+        This drives the Arkose FunCaptcha unlock flow, which X no longer
+        serves (checked November 2026). A locked account now fails earlier,
+        with :class:`AccountLocked` during the x-web handshake, and
+        ``/account/access`` sits behind a Cloudflare challenge; behind it X
+        asks for a phone app check (QR code) or for email/phone
+        verification, neither of which this method can complete. Unlock the
+        account in a browser.
+
         See Also
         --------
         .capsolver
