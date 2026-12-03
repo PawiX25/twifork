@@ -1637,7 +1637,7 @@ class Client:
         Parameters
         ----------
         choices : list[:class:`str`]
-            A list of choices for the poll. Maximum of 4 choices.
+            A list of choices for the poll, 2 to 4 of them.
         duration_minutes : :class:`int`
             The duration of the poll in minutes.
 
@@ -1656,6 +1656,11 @@ class Client:
         >>> print(card_uri)
         'card://0000000000000000000'
         """
+        # X answers anything outside 2-4 choices with a bare 500 (code 131).
+        if not 2 <= len(choices) <= 4:
+            raise ValueError(
+                f'A poll needs 2 to 4 choices, got {len(choices)}.'
+            )
         response, _ = await self.v11.create_card(choices, duration_minutes)
         return response['card_uri']
 
