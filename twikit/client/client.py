@@ -4862,6 +4862,13 @@ class Client:
         >>> group_id = '...'
         >>> members = ['...']
         >>> await client.add_members_to_group(group_id, members)
+
+        Raises
+        ------
+        TwitterException
+            If X turns down any of the users. It does not say which, and the
+            others may have been added all the same - check
+            :attr:`Group.members` before trying again.
         """
         data, response = await self.gql.add_participants_mutation(group_id, user_ids)
         _raise_for_refusal(data, 'Failed to add the members.')
