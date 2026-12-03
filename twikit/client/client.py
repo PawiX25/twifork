@@ -1212,6 +1212,13 @@ class Client:
         product = product.capitalize()
 
         response, _ = await self.gql.search_timeline(query, product, count, cursor)
+        # A cursor X does not accept comes back as an empty timeline shell
+        # plus an error, which read as "no results".
+        errors = fatal_errors(response, 'instructions')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to search tweets.')
+            )
         instructions = find_dict(response, 'instructions', find_one=True)
         if not instructions:
             return Result([])
@@ -2830,6 +2837,13 @@ class Client:
             )
         f = endpoints[tweet_type]
         response, _ = await f(user_id, count, cursor)
+        # An id X cannot parse answers with errors and no `data`, which
+        # read as an account without tweets.
+        errors = fatal_errors(response, 'instructions')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to retrieve the tweets.')
+            )
 
         # A protected (or suspended/deactivated) account answers with a bare
         # UserUnavailable result and no timeline at all. Without this it is
