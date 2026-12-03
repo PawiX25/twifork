@@ -1633,7 +1633,8 @@ class Spaces:
         space_id = _extract_space_id(space_id)
         data, _ = await self._client.gql.audio_space_by_id(space_id, **kwargs)
         audio_space = (data.get('data') or {}).get('audioSpace')
-        if audio_space is None:
+        # X answers unknown ids with a shell (`{"is_subscribed": false}`).
+        if not audio_space or not audio_space.get('metadata'):
             raise SpaceError(f'Space not found: {space_id}')
         return Space(audio_space)
 
