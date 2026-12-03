@@ -187,6 +187,8 @@ class GroupMessage(Message):
         The text content of the message.
     attachment : :class:`dict` | None
         Attachment information.
+    reactions : list[:class:`dict`]
+        The reactions on the message, as in :attr:`Message.reactions`.
     group_id : :class:`str`
         The ID of the group.
     """

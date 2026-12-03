@@ -4500,12 +4500,17 @@ class Client:
             if 'message' not in item:
                 continue
             message_info = item['message']['message_data']
-            messages.append(Message(
+            message = Message(
                 self,
                 message_info,
                 message_info['sender_id'],
                 message_info.get('recipient_id')
-            ))
+            )
+            # X keeps the reactions beside message_data, not inside it.
+            message.reactions = (
+                item['message'].get('message_reactions') or message.reactions
+            )
+            messages.append(message)
 
         if not messages:
             return Result([])
@@ -4798,12 +4803,16 @@ class Client:
             if 'message' not in item:
                 continue
             message_info = item['message']['message_data']
-            messages.append(GroupMessage(
+            message = GroupMessage(
                 self,
                 message_info,
                 message_info['sender_id'],
                 group_id
-            ))
+            )
+            message.reactions = (
+                item['message'].get('message_reactions') or message.reactions
+            )
+            messages.append(message)
 
         if not messages:
             return Result([])

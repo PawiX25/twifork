@@ -124,6 +124,11 @@ class Message:
         The ID of the message this one replies to.
     replied_to_text : :class:`str` | None
         The text of the message this one replies to.
+    reactions : list[:class:`dict`]
+        The reactions on the message as X sends them, empty when there are
+        none. Each one carries ``emoji_reaction`` (the emoji),
+        ``reaction_key``, ``sender_id``, ``time`` and its own ``id``. Filled
+        in for messages read from a conversation history.
     """
     def __init__(
         self,
@@ -143,6 +148,7 @@ class Message:
         # X carries the message being replied to inline as `reply_data`;
         # nothing read it, so replies were indistinguishable from new messages.
         self.reply_data: dict | None = data.get('reply_data')
+        self.reactions: list[dict] = data.get('message_reactions') or []
 
     async def download_attachment(self) -> bytes:
         """
