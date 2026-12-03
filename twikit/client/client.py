@@ -5463,16 +5463,21 @@ class Client:
                 notifications.append(Notification(self, notification, tweet, user))
         elif type == 'Mentions':
             # The Mentions timeline omits the `notifications` key entirely:
-            # the mention/reply tweets are referenced by `tweet-*` timeline
-            # entries and stored in `globalObjects.tweets` alongside context
-            # tweets. Only convert the entry tweets, not the whole object map.
+            # the mention/reply tweets are referenced by timeline entries and
+            # stored in `globalObjects.tweets` alongside context tweets. Only
+            # convert the entry tweets, not the whole object map.
             entries = first_dict(response, 'entries', [])
             seen_tweet_ids = set()
             for entry in entries:
                 entry_id = entry.get('entryId', '')
-                if not entry_id.startswith('tweet-'):
+                if entry_id.startswith('tweet-'):
+                    tweet_id = entry_id.removeprefix('tweet-')
+                elif entry_id.startswith('notification-'):
+                    # Today X sends mentions as `notification-*` entries
+                    # that point at the tweet instead of `tweet-*` ones.
+                    tweet_id = first_dict(entry, 'tweet', {}).get('id')
+                else:
                     continue
-                tweet_id = entry_id.removeprefix('tweet-')
                 if tweet_id in seen_tweet_ids:
                     continue
                 tweet = tweets.get(tweet_id)
