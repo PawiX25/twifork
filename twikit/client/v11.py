@@ -571,7 +571,13 @@ class V11Client:
         )
 
     async def dm_conversation(self, conversation_id, max_id):
-        params = {'context': 'FETCH_DM_CONVERSATION_HISTORY', 'include_conversation_info': True}
+        # Without supports_reactions X turns every reaction into a synthetic
+        # "Reacted with ..." message that outlives the reaction itself.
+        params = {
+            'context': 'FETCH_DM_CONVERSATION_HISTORY',
+            'include_conversation_info': True,
+            'supports_reactions': True
+        }
         if max_id is not None:
             params['max_id'] = max_id
 
