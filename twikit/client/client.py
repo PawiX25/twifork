@@ -804,6 +804,14 @@ class Client:
     async def logout(self) -> Response:
         """
         Logs out of the currently logged-in account.
+
+        Note
+        ----
+        X invalidates the session's ``auth_token`` on its side straight away,
+        but the cookies stay in this client's jar. Do not save them
+        afterwards, and discard any cookie file holding them: a client
+        loaded from it gets InvalidSession until you log in again in a
+        browser.
         """
         response, _ = await self.v11.account_logout()
         return response
