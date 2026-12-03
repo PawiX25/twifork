@@ -85,6 +85,21 @@ def _check_media_ids(media_ids) -> None:
         )
 
 
+def _raise_for_refusal(response: dict, message: str) -> None:
+    """
+    Raises when X refused a mutation but still answered 200.
+
+    X reports a refused mutation as ``{"data": {}, "errors": [...]}`` -
+    measured on deleting someone else's tweet (183), unknown ids (144, 34),
+    bookmark folders without Premium (37) and ids it cannot parse - so the
+    HTTP status alone reads every refusal as a success.
+    """
+    errors = fatal_errors(response)
+    if errors:
+        raise_exceptions_from_response(errors)
+        raise TwitterException(errors[0].get('message', message))
+
+
 def _conversation_ids(content: dict) -> list[str] | None:
     """All tweet ids of a conversation module, when X ships them."""
     ids = subobject(
@@ -1882,7 +1897,8 @@ class Client:
         >>> tweet_id = '0000000000'
         >>> await delete_tweet(tweet_id)
         """
-        _, response = await self.gql.delete_tweet(tweet_id)
+        data, response = await self.gql.delete_tweet(tweet_id)
+        _raise_for_refusal(data, 'Failed to delete the tweet.')
         return response
 
     async def get_user_by_screen_name(self, screen_name: str) -> User:
@@ -2584,7 +2600,8 @@ class Client:
         :class:`httpx.Response`
             Response returned from twitter api.
         """
-        _, response = await self.gql.delete_scheduled_tweet(tweet_id)
+        data, response = await self.gql.delete_scheduled_tweet(tweet_id)
+        _raise_for_refusal(data, 'Failed to delete the scheduled tweet.')
         return response
 
     async def _get_tweet_engagements(
@@ -3131,7 +3148,8 @@ class Client:
         --------
         .unfavorite_tweet
         """
-        _, response = await self.gql.favorite_tweet(tweet_id)
+        data, response = await self.gql.favorite_tweet(tweet_id)
+        _raise_for_refusal(data, 'Failed to like the tweet.')
         return response
 
     async def unfavorite_tweet(self, tweet_id: str) -> Response:
@@ -3191,7 +3209,8 @@ class Client:
         --------
         .delete_retweet
         """
-        _, response = await self.gql.retweet(tweet_id)
+        data, response = await self.gql.retweet(tweet_id)
+        _raise_for_refusal(data, 'Failed to retweet.')
         return response
 
     async def delete_retweet(self, tweet_id: str) -> Response:
@@ -3258,9 +3277,10 @@ class Client:
         >>> await client.bookmark_tweet(tweet_id)
         """
         if folder_id is None:
-            _, response = await self.gql.create_bookmark(tweet_id)
+            data, response = await self.gql.create_bookmark(tweet_id)
         else:
-            _, response = await self.gql.bookmark_tweet_to_folder(tweet_id, folder_id)
+            data, response = await self.gql.bookmark_tweet_to_folder(tweet_id, folder_id)
+        _raise_for_refusal(data, 'Failed to bookmark the tweet.')
         return response
 
     async def delete_bookmark(self, tweet_id: str) -> Response:
@@ -3465,7 +3485,8 @@ class Client:
         :class:`httpx.Response`
             Response returned from twitter api.
         """
-        _, response = await self.gql.delete_bookmark_folder(folder_id)
+        data, response = await self.gql.delete_bookmark_folder(folder_id)
+        _raise_for_refusal(data, 'Failed to delete the bookmark folder.')
         return response
 
     async def create_bookmark_folder(self, name: str) -> BookmarkFolder:
@@ -4407,9 +4428,10 @@ class Client:
         ...    message_id, conversation_id, 'Emoji here'
         ... )
         """
-        _, response = await self.gql.user_dm_reaction_mutation_add_mutation(
+        data, response = await self.gql.user_dm_reaction_mutation_add_mutation(
             message_id, conversation_id, emoji
         )
+        _raise_for_refusal(data, 'Failed to add the reaction.')
         return response
 
     async def remove_reaction_from_message(
@@ -4472,7 +4494,8 @@ class Client:
         --------
         >>> await client.delete_dm('0000000000')
         """
-        _, response = await self.gql.dm_message_delete_mutation(message_id)
+        data, response = await self.gql.dm_message_delete_mutation(message_id)
+        _raise_for_refusal(data, 'Failed to delete the message.')
         return response
 
     async def get_dm_history(
@@ -4982,7 +5005,8 @@ class Client:
         --------
         >>> await client.delete_list('list id')
         """
-        _, response = await self.gql.delete_list(list_id)
+        data, response = await self.gql.delete_list(list_id)
+        _raise_for_refusal(data, 'Failed to delete the list.')
         return response
 
     async def edit_list_banner(self, list_id: str, media_id: str) -> Response:
@@ -5007,7 +5031,8 @@ class Client:
         >>> media_id = await client.upload_media('image.png')
         >>> await client.edit_list_banner(list_id, media_id)
         """
-        _, response = await self.gql.edit_list_banner(list_id, media_id)
+        data, response = await self.gql.edit_list_banner(list_id, media_id)
+        _raise_for_refusal(data, 'Failed to edit the list banner.')
         return response
 
     async def delete_list_banner(self, list_id: str) -> Response:
