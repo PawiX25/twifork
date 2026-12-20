@@ -160,7 +160,7 @@ Spaces guide: [docs/spaces.rst](docs/spaces.rst)
 
 ## Community
 
-[![Discord](https://img.shields.io/badge/Discord-%235865F2.svg?style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/nCrByrr8cX)
+[![GitHub Discussions](https://img.shields.io/badge/GitHub%20Discussions-181717.svg?style=for-the-badge&logo=github&logoColor=white)](https://github.com/PawiX25/twifork/discussions)
 
 ## Contributing
 
