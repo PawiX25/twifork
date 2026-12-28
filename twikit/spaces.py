@@ -1438,6 +1438,18 @@ class SpaceVoiceSession:
 # Chat client (WebSocket)
 # ---------------------------------------------------------------------------
 
+# Chatman hosts to try when accessChat stops returning an endpoint
+# (measured empty on every call since late 2026). The chatapi v1 service
+# is alive on the prod-chatman-ancillary fleet: /chatapi/v1/chatnow
+# upgrades to WebSocket (101) and /chatapi/v1/history answers 401 for
+# bad tokens, i.e. the API and its token checks are functional.
+FALLBACK_CHAT_ENDPOINTS = (
+    'https://prod-chatman-ancillary-ap-northeast-1.pscp.tv',
+    'https://prod-chatman-ancillary-us-east-1.pscp.tv',
+    'https://prod-chatman-ancillary-us-west-2.pscp.tv',
+    'https://prod-chatman-ancillary-eu-central-1.pscp.tv',
+)
+
 class SpaceChat:
     """
     Chat for a Space. History works over plain HTTP (no extra deps); live
@@ -1473,29 +1485,72 @@ class SpaceChat:
         self.room_id = data.get('room_id') or self.room_id
         self.access_token = data.get('access_token') or self.access_token
         self.read_only = bool(data.get('read_only'))
-        if self.endpoint and self.access_token:
+        endpoints = [self.endpoint] if self.endpoint else []
+        endpoints += [
+            host for host in FALLBACK_CHAT_ENDPOINTS if host not in endpoints
+        ]
+        if self.access_token:
             try:
                 import websockets  # noqa: F401
-                ws_url = (
-                    self.endpoint.replace('https://', 'wss://')
-                    .replace('http://', 'ws://')
-                    + '/chatapi/v1/chatnow'
-                )
-                self._ws = await websockets.connect(ws_url)
-                # The chatman protocol sends two control frames on open:
-                # an auth frame (kind 3) and a join frame (kind 2/Control
-                # wrapping a Join body).
-                await self._ws.send(json.dumps({
-                    'payload': json.dumps({'access_token': self.access_token}),
-                    'kind': 3,
-                }))
-                await self._ws.send(json.dumps({
-                    'payload': json.dumps({
-                        'body': json.dumps({'room': self.room_id}),
-                        'kind': 1,
-                    }),
-                    'kind': 2,
-                }))
+                last_error: Exception | None = None
+                for endpoint in endpoints:
+                    ws_url = (
+                        endpoint.replace('https://', 'wss://')
+                        .replace('http://', 'ws://')
+                        + '/chatapi/v1/chatnow'
+                    )
+                    ws = None
+                    try:
+                        ws = await websockets.connect(ws_url)
+                        # The chatman protocol sends two control frames on
+                        # open: an auth frame (kind 3) and a join frame
+                        # (kind 2/Control wrapping a Join body).
+                        await ws.send(json.dumps({
+                            'payload': json.dumps(
+                                {'access_token': self.access_token}),
+                            'kind': 3,
+                        }))
+                        await ws.send(json.dumps({
+                            'payload': json.dumps({
+                                'body': json.dumps({'room': self.room_id}),
+                                'kind': 1,
+                            }),
+                            'kind': 2,
+                        }))
+                        # The chatman fleet closes the socket (code 1000)
+                        # when the token/room is rejected; an accepted join
+                        # stays open. Wait briefly to tell the two apart
+                        # without consuming any chat frames.
+                        try:
+                            await asyncio.wait_for(
+                                ws.wait_closed(), timeout=5)
+                        except asyncio.TimeoutError:
+                            pass  # still open = joined
+                        else:
+                            last_error = SpaceError(
+                                'chat gateway closed the connection after '
+                                f'join (endpoint {endpoint})'
+                            )
+                            try:
+                                await ws.close()
+                            except Exception:
+                                pass
+                            continue
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = exc
+                        if ws is not None:
+                            try:
+                                await ws.close()
+                            except Exception:
+                                pass
+                        continue
+                    self._ws = ws
+                    # Adopt the working host so history() (HTTP) uses the
+                    # same gateway that accessChat no longer hands out.
+                    self.endpoint = endpoint
+                    break
+                if self._ws is None and last_error is not None:
+                    raise last_error
             except ImportError as exc:
                 self._ws_error = exc  # history-only mode
             except Exception as exc:
