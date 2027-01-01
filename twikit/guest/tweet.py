@@ -76,6 +76,9 @@ class Tweet:
         A list of Tweet objects representing the tweets to which to reply.
     related_tweets : list[:class:`Tweet`] | None
         Related tweets.
+    thread : list[:class:`Tweet`] | None
+        The whole self-thread, this tweet included, when a user timeline
+        returned it as one.
     hashtags: list[:class:`str`]
         Hashtags included in the tweet text.
     has_card : :class:`bool`
@@ -253,6 +256,8 @@ class Tweet:
 
     async def update(self) -> None:
         new = await self._client.get_tweet_by_id(self.id)
+        # A single tweet comes without the thread a timeline groups it into.
+        new.thread = self.thread
         self.__dict__.update(new.__dict__)
 
     def __repr__(self) -> str:

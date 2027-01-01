@@ -572,21 +572,44 @@ class GuestClient:
         }[tweet_type]
         response, _ = await f(user_id, count, None)
         instructions = _timeline_instructions(response)
+        results = []
+
+        # The pinned tweet arrives in an instruction of its own. It goes to
+        # the top, the way the profile and Client show it.
+        pinned = {}
+        for instruction in instructions:
+            if instruction.get('type') == 'TimelinePinEntry':
+                tweet = tweet_from_data(self, instruction.get('entry'))
+                if tweet is not None:
+                    pinned[tweet.id] = tweet
+                    results.append(tweet)
+
         # An account with no tweets has no TimelineAddEntries instruction.
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
-        if instruction is None:
-            return []
-        items = instruction['entries']
-        results = []
+        items = instruction['entries'] if instruction is not None else []
 
         for item in items:
             entry_id = item['entryId']
             if not entry_id.startswith(('tweet', 'profile-conversation', 'profile-grid')):
                 continue
-            tweet = tweet_from_data(self, item)
-            if tweet is None:
+            if entry_id.startswith('profile-conversation'):
+                tweets = [
+                    tweet_from_data(self, i) for i in item['content']['items']
+                ]
+            else:
+                tweets = [tweet_from_data(self, item)]
+            tweets = [tweet for tweet in tweets if tweet is not None]
+            if not tweets:
                 continue
-            results.append(tweet)
+            tweet = pinned.get(tweets[0].id, tweets[0])
+            if len(tweets) > 1 and all(
+                t.user.id == tweet.user.id for t in tweets
+            ):
+                # X groups a self-thread into one entry; only its first tweet
+                # is a result, the rest is reachable from there.
+                tweet.thread = [tweet, *tweets[1:]]
+            if tweet.id not in pinned:
+                results.append(tweet)
 
         return results
 
