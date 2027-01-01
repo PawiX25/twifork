@@ -45,6 +45,7 @@ class StreamingSession:
         self.subscription_ttl_millis: int | None = None
         self._renewer: asyncio.Task | None = None
         self._closed = False
+        self._closing = asyncio.Event()
         self._account = client.http.cookies
         # One change of the subscriptions at a time: a renewal still on its
         # way brought back a topic that was unsubscribed meanwhile.
@@ -154,7 +155,11 @@ class StreamingSession:
                     delay = 0
                 event = None
                 while event is None:
-                    await asyncio.sleep(delay)
+                    try:
+                        # Ends early when close() is called.
+                        await asyncio.wait_for(self._closing.wait(), delay)
+                    except asyncio.TimeoutError:
+                        pass
                     if self._closed:
                         return
                     delay = min(delay * 2 or 1, 60)
@@ -191,6 +196,7 @@ class StreamingSession:
         ...         ...
         """
         self._closed = True
+        self._closing.set()
         if self._renewer is not None:
             self._renewer.cancel()
         try:
