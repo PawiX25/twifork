@@ -479,11 +479,13 @@ class Client:
 
         if not self.client_transaction.is_inited():
             ct_headers = {
-                'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
+                'Accept-Language': f'{self.language},{(self.language or "").split("-")[0]};q=0.9',
                 'Cache-Control': 'no-cache',
                 'Referer': f'https://{DOMAIN}',
                 'User-Agent': self._user_agent
             }
+            if self.language is None:
+                del ct_headers['Accept-Language']
             async with self._handshake_lock:
                 # The handshake used to go out on raw httpx, so impersonate=
                 # did not cover the very first (and most filtered) request -
