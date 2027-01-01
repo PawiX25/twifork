@@ -18,6 +18,13 @@ class StreamingSession:
     topics : set[:class:`str`]
         The topics to stream.
 
+    Note
+    ----
+    A session belongs to the account that opened it. Once the client is
+    given the cookies of another one, iterating, reconnecting and updating
+    the subscriptions raise :class:`.ClientTransactionError`; open a new
+    session for the new account.
+
     See Also
     --------
     .Client.get_streaming_session
@@ -34,12 +41,13 @@ class StreamingSession:
         self.subscription_ttl_millis: int | None = None
         self._renewer: asyncio.Task | None = None
         self._closed = False
+        self._account = client.http.cookies
 
     async def reconnect(self) -> tuple[str, Payload]:
         """
         Reconnects the session.
         """
-        stream = self._client._stream(self.topics)
+        stream = self._client._stream(self.topics, self._account)
         config_event = await anext(stream)
         self.id = config_event[1].config.session_id
         self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
@@ -53,6 +61,8 @@ class StreamingSession:
         # half the TTL.
         while True:
             await asyncio.sleep((self.subscription_ttl_millis or 120000) / 2000)
+            if self._client.http.cookies is not self._account:
+                return
             try:
                 await self._client._update_subscriptions(self, set(self.topics))
             except Exception:

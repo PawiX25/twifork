@@ -6602,13 +6602,20 @@ class Client:
             page_size=count
         )
 
-    async def _stream(self, topics: set[str]) -> AsyncGenerator[tuple[str, Payload]]:
+    async def _stream(
+        self, topics: set[str], account: Cookies
+    ) -> AsyncGenerator[tuple[str, Payload]]:
         url = f'https://api.{DOMAIN}/live_pipeline/events'
         params = {'topics': ','.join(topics)}
         headers = self._base_headers
         headers.pop('content-type', None)
 
-        async with self.http.stream('GET', url, params=params, headers=headers, timeout=None) as response:
+        self._raise_if_account_changed(account)
+        # Keeps the jar of the account it was opened with, as in _send().
+        http = copy.copy(self.http)
+        http._cookies = account
+        async with http.stream('GET', url, params=params, headers=headers, timeout=None) as response:
+            self._raise_if_account_changed(account)
             self._remove_duplicate_ct0_cookie()
             # A dead session answers 401 with a JSON error body, which used
             # to surface as KeyError: 'payload' on the first line.
@@ -6626,6 +6633,9 @@ class Client:
                     exception = ServerError if response.status_code >= 500 else TwitterException
                 raise exception(message, headers=response.headers)
             async for line in response.aiter_lines():
+                # Events of one account read after switching to another made
+                # a bot answer them as the wrong one.
+                self._raise_if_account_changed(account)
                 try:
                     data = json.loads(line)
                 except json.JSONDecodeError:
@@ -6715,7 +6725,7 @@ class Client:
         .Payload
         .Topic
         """
-        stream = self._stream(topics)
+        stream = self._stream(topics, self.http.cookies)
         config = (await anext(stream))[1].config
         session = StreamingSession(self, config.session_id, stream, topics, auto_reconnect)
         session.subscription_ttl_millis = config.subscription_ttl_millis
@@ -6731,6 +6741,7 @@ class Client:
         # then fail on `set |= list`, leaving the local topics stale.
         subscribe = set(subscribe or ())
         unsubscribe = set(unsubscribe or ())
+        self._raise_if_account_changed(session._account)
 
         response, _ = await self.v11.live_pipeline_update_subscriptions(
             session.id, ','.join(subscribe), ','.join(unsubscribe)
