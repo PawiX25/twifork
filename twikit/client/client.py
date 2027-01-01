@@ -6738,6 +6738,9 @@ class Client:
         .Payload
         .Topic
         """
+        # A copy: the set is changed when the subscriptions are updated, and
+        # two sessions opened with one set changed each other's topics.
+        topics = set(topics)
         stream, config_event = await self._open_stream(topics, self.http.cookies)
         config = config_event[1].config
         session = StreamingSession(self, config.session_id, stream, topics, auto_reconnect)
