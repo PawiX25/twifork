@@ -125,9 +125,11 @@ def _curl_timeout(timeout):
     if timeout is None or isinstance(timeout, (int, float)):
         return timeout
     timeout = Timeout(timeout)
-    if timeout.connect is None or timeout.read is None:
+    if timeout.connect is None:
         return timeout.read
-    return timeout.connect, timeout.read
+    # curl_cffi takes a connect limit only next to one for the request; a day
+    # stands for none.
+    return timeout.connect, 86400 if timeout.read is None else timeout.read
 
 
 def _take_curl_cookies(

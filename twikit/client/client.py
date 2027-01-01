@@ -155,7 +155,9 @@ def _curl_timeout(timeout: Any) -> float | tuple[float, float] | None:
     """
     timeout = Timeout(timeout)
     if timeout.read is None or timeout.write is None:
-        return None
+        # curl_cffi takes a connect limit only next to one for the request; a
+        # day stands for none.
+        return timeout.connect and (timeout.connect, 86400)
     if timeout.connect == timeout.read == timeout.write:
         return timeout.read
     return timeout.connect or 0, max(timeout.read, timeout.write)
