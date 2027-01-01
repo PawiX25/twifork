@@ -340,11 +340,8 @@ class Client:
     --------
     >>> client = Client(language='en-US')
 
-    >>> await client.login(
-    ...     auth_info_1='example_user',
-    ...     auth_info_2='email@example.com',
-    ...     password='00000000'
-    ... )
+    >>> # Cookies of a browser where the account is logged in
+    >>> client.set_cookies({'auth_token': '...', 'ct0': '...'})
     """
 
     def __init__(
@@ -877,11 +874,8 @@ class Client:
 
         Examples
         --------
-        >>> await client.login(
-        ...     auth_info_1='example_user',
-        ...     auth_info_2='email@example.com',
-        ...     password='00000000'
-        ... )
+        >>> # Instead of login(), which X no longer accepts
+        >>> client.load_cookies('cookies.json')
         """
         self._start_session()
 
@@ -1141,6 +1135,8 @@ class Client:
 
         Raises
         ------
+        ValueError
+            If the client was created without a `captcha_solver`.
         UnlockUnavailable
             If X asks for something this method cannot do. Its ``reason``
             names it; it is an :class:`AccountLocked`.
@@ -1584,7 +1580,7 @@ class Client:
         --------
         >>> client.load_cookies('cookies.json')
         >>> if not await client.is_logged_in():
-        ...     await client.login(...)
+        ...     raise SystemExit('The session expired, export the cookies again.')
 
         Note
         ----
@@ -1625,7 +1621,7 @@ class Client:
             The type of tweets to retrieve.
         count : :class:`int`, default=20
             The number of tweets to retrieve, between 1 and 20.
-        cursor : :class:`str`, default=20
+        cursor : :class:`str`, default=None
             Token to retrieve more tweets.
 
         Returns
@@ -2369,7 +2365,7 @@ class Client:
         ...     await client.upload_media('image2.png')
         ... ]
         >>> await client.create_scheduled_tweet(
-        ...     scheduled_time
+        ...     scheduled_time,
         ...     tweet_text,
         ...     media_ids=media_ids
         ... )
@@ -2401,7 +2397,7 @@ class Client:
         Examples
         --------
         >>> tweet_id = '0000000000'
-        >>> await delete_tweet(tweet_id)
+        >>> await client.delete_tweet(tweet_id)
         """
         data, response = await self.gql.delete_tweet(tweet_id)
         _raise_for_refusal(data, 'Failed to delete the tweet.')
@@ -2425,7 +2421,7 @@ class Client:
         Examples
         --------
         >>> target_screen_name = 'example_user'
-        >>> user = await client.get_user_by_name(target_screen_name)
+        >>> user = await client.get_user_by_screen_name(target_screen_name)
         >>> print(user)
         <User id="...">
         """
@@ -2458,8 +2454,8 @@ class Client:
 
         Examples
         --------
-        >>> target_screen_name = '000000000'
-        >>> user = await client.get_user_by_id(target_screen_name)
+        >>> user_id = '000000000'
+        >>> user = await client.get_user_by_id(user_id)
         >>> print(user)
         <User id="000000000">
         """
@@ -2630,7 +2626,7 @@ class Client:
         Examples
         --------
         >>> target_tweet_id = '...'
-        >>> tweet = client.get_tweet_by_id(target_tweet_id)
+        >>> tweet = await client.get_tweet_by_id(target_tweet_id)
         >>> print(tweet)
         <Tweet id="...">
         """
@@ -3184,11 +3180,11 @@ class Client:
         Examples
         --------
         >>> tweet_id = '...'
-        >>> retweeters = client.get_retweeters(tweet_id)
+        >>> retweeters = await client.get_retweeters(tweet_id)
         >>> print(retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_retweeters = retweeters.next()  # Retrieve more retweeters.
+        >>> more_retweeters = await retweeters.next()  # Retrieve more retweeters.
         >>> print(more_retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
@@ -3250,7 +3246,7 @@ class Client:
         Examples
         --------
         >>> note_id = '...'
-        >>> note = client.get_community_note(note_id)
+        >>> note = await client.get_community_note(note_id)
         >>> print(note)
         <CommunityNote id="...">
         """
@@ -3299,7 +3295,7 @@ class Client:
         If you only have the screen name, you can get the user id as follows:
 
         >>> screen_name = 'example_user'
-        >>> user = client.get_user_by_screen_name(screen_name)
+        >>> user = await client.get_user_by_screen_name(screen_name)
         >>> user_id = user.id
 
         >>> tweets = await client.get_user_tweets(user_id, 'Tweets', count=20)
@@ -5611,7 +5607,7 @@ class Client:
         Examples
         --------
         >>> await client.edit_list(
-        ...     'new name', 'new description', True
+        ...     'list id', 'new name', 'new description', is_private=True
         ... )
         """
         response, _ = await self.gql.update_list(list_id, name, description, is_private)
@@ -5694,14 +5690,14 @@ class Client:
 
         Examples
         --------
-        >>> lists = client.get_lists()
+        >>> lists = await client.get_lists()
         >>> for list_ in lists:
         ...     print(list_)
         <List id="...">
         <List id="...">
         ...
         ...
-        >>> more_lists = lists.next()  # Retrieve more lists
+        >>> more_lists = await lists.next()  # Retrieve more lists
         """
         response, _ = await self.gql.list_management_pace_timeline(count, cursor)
 
@@ -5901,14 +5897,14 @@ class Client:
 
         Examples
         --------
-        >>> members = client.get_list_members(123456789)
+        >>> members = await client.get_list_members('123456789')
         >>> for member in members:
         ...     print(member)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_members = members.next()  # Retrieve more members
+        >>> more_members = await members.next()  # Retrieve more members
         """
         return await self._get_list_users(self.gql.list_members, list_id, count, cursor)
 
@@ -5931,14 +5927,14 @@ class Client:
 
         Examples
         --------
-        >>> members = client.get_list_subscribers(123456789)
+        >>> subscribers = await client.get_list_subscribers('123456789')
         >>> for subscriber in subscribers:
         ...     print(subscriber)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_subscribers = members.next()  # Retrieve more subscribers
+        >>> more_subscribers = await subscribers.next()  # Retrieve more subscribers
         """
         return await self._get_list_users(self.gql.list_subscribers, list_id, count, cursor)
 
@@ -6174,7 +6170,7 @@ class Client:
 
         Examples
         --------
-        >>> communities = await client.search_communities('query')
+        >>> communities = await client.search_community('query')
         >>> for community in communities:
         ...     print(community)
         <Community id="...">
@@ -6216,7 +6212,7 @@ class Client:
 
         Parameters
         ----------
-        list_id : :class:`str`
+        community_id : :class:`str`
             The ID of the community to retrieve.
 
         Returns
@@ -6710,21 +6706,22 @@ class Client:
         ...         conversation_id = payload.dm_update.conversation_id
         ...         user_id = payload.dm_update.user_id
         ...         print(f'{conversation_id}: {user_id} sent a message')
-        >>>
-        >>>     if payload.dm_typing:
+        ...
+        ...     if payload.dm_typing:
         ...         conversation_id = payload.dm_typing.conversation_id
         ...         user_id = payload.dm_typing.user_id
         ...         print(f'{conversation_id}: {user_id} is typing')
-        >>>
-        >>>     if payload.tweet_engagement:
+        ...
+        ...     if payload.tweet_engagement:
         ...         like = payload.tweet_engagement.like_count
         ...         retweet = payload.tweet_engagement.retweet_count
         ...         view = payload.tweet_engagement.view_count
-        ...         print('Tweet engagement updated:'
+        ...         print('Tweet engagement updated: '
         ...               f'likes: {like} retweets: {retweet} views: {view}')
 
         Topics to stream can be added or deleted using
-        :attr:`.StreamingSession.update_subscriptions` method.
+        :attr:`.StreamingSession.update_subscriptions` method while the session
+        is open: inside the loop above, or from another task.
 
         >>> subscribe_topics = {
         ...     Topic.tweet_engagement('1749528513'),
@@ -6733,7 +6730,7 @@ class Client:
         >>> unsubscribe_topics = {
         ...     Topic.tweet_engagement('1739617652'),
         ...     Topic.dm_update('17544932482-174455537996'),
-        ...     Topic.dm_update('17544932482-174455537996')
+        ...     Topic.dm_typing('17544932482-174455537996')
         ... }
         >>> await session.update_subscriptions(
         ...     subscribe_topics, unsubscribe_topics

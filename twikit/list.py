@@ -121,7 +121,7 @@ class List:
         Examples
         --------
         >>> media_id = await client.upload_media('image.png')
-        >>> await media.edit_banner(media_id)
+        >>> await list_.edit_banner(media_id)
         """
         return await self._client.edit_list_banner(self.id, media_id)
 
@@ -163,21 +163,21 @@ class List:
 
         Examples
         --------
-        >>> await list.edit(
-        ...     'new name', 'new description', True
+        >>> await list_.edit(
+        ...     'new name', 'new description', is_private=True
         ... )
         """
         return await self._client.edit_list(
             self.id, name, description, is_private
         )
 
-    async def add_member(self, user_id: str) -> Response:
+    async def add_member(self, user_id: str) -> List:
         """
         Adds a member to the list.
         """
         return await self._client.add_list_member(self.id, user_id)
 
-    async def remove_member(self, user_id: str) -> Response:
+    async def remove_member(self, user_id: str) -> List:
         """
         Removes a member from the list.
         """
@@ -203,7 +203,7 @@ class List:
 
         Examples
         --------
-        >>> tweets = await list.get_tweets()
+        >>> tweets = await list_.get_tweets()
         >>> for tweet in tweets:
         ...    print(tweet)
         <Tweet id="...">
@@ -238,14 +238,14 @@ class List:
 
         Examples
         --------
-        >>> members = list_.get_members()
+        >>> members = await list_.get_members()
         >>> for member in members:
         ...     print(member)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_members = members.next()  # Retrieve more members
+        >>> more_members = await members.next()  # Retrieve more members
         """
         return await self._client.get_list_members(self.id, count, cursor)
 
@@ -266,14 +266,14 @@ class List:
 
         Examples
         --------
-        >>> subscribers = list_.get_subscribers()
+        >>> subscribers = await list_.get_subscribers()
         >>> for subscriber in subscribers:
         ...     print(subscriber)
         <User id="...">
         <User id="...">
         ...
         ...
-        >>> more_subscribers = subscribers.next()  # Retrieve more subscribers
+        >>> more_subscribers = await subscribers.next()  # Retrieve more subscribers
         """
         return await self._client.get_list_subscribers(self.id, count, cursor)
 

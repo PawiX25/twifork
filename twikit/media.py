@@ -40,7 +40,8 @@ class Media:
         The URL of the media.
     sizes : :class:`dict`
         The sizes of the media.
-    original_info : :class:`str`
+    original_info : :class:`dict`
+        The size of the original media and its focus rects.
     width : :class:`int`
         The width of the media.
     height : :class:`int`
@@ -98,7 +99,7 @@ class Media:
         return self._data.get('sizes')
 
     @property
-    def original_info(self) -> str:
+    def original_info(self) -> dict:
         return self._data.get('original_info')
 
     @property
@@ -352,7 +353,8 @@ class Video(Media):
             tweet = await client.get_tweet_by_id('00000000000')
             video = tweet.media[0]
             subtitles = await video.get_subtitles()
-            for l in subtitles:
+            # None when the video has no subtitles
+            for l in subtitles or ():
                 print(l.start)
                 print(l.end)
                 print(l.text)

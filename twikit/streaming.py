@@ -25,7 +25,8 @@ class StreamingSession:
     A session belongs to the account that opened it. Once the client is
     given the cookies of another one, iterating, reconnecting and updating
     the subscriptions raise :class:`.ClientTransactionError`; open a new
-    session for the new account.
+    session for the new account. A loop already waiting for an event raises
+    when the next line arrives.
 
     See Also
     --------
@@ -107,7 +108,7 @@ class StreamingSession:
         >>> unsubscribe_topics = {
         ...     Topic.tweet_engagement('17396176529'),
         ...     Topic.dm_update('17544932482-174455537996'),
-        ...     Topic.dm_typing('17544932482-174455537996)'
+        ...     Topic.dm_typing('17544932482-174455537996')
         ... }
         >>> await session.update_subscriptions(
         ...     subscribe_topics, unsubscribe_topics

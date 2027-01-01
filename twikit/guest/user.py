@@ -36,7 +36,7 @@ class User:
         URLs found in the user's profile description.
     urls : :class:`list`
         URLs associated with the user.
-    pinned_tweet_ids : :class:`str`
+    pinned_tweet_ids : list[:class:`str`]
         The IDs of tweets that the user has pinned to their profile.
     is_blue_verified : :class:`bool`
         Indicates if the user is verified with a blue checkmark.

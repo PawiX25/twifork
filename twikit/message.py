@@ -132,8 +132,8 @@ class Message:
         The timestamp of the message.
     text : :class:`str`
         The text content of the message.
-    attachment : :class:`dict`
-        Attachment Information.
+    attachment : :class:`dict` | None
+        Attachment information, or None without an attachment.
     attachment_url : :class:`str` | None
         Direct media URL of the attachment. It is not publicly fetchable -
         use :func:`download_attachment`.
@@ -193,7 +193,8 @@ class Message:
         Examples
         --------
         >>> data = await message.download_attachment()
-        >>> open('image.png', 'wb').write(data)
+        >>> with open('image.png', 'wb') as f:
+        ...     f.write(data)
         """
         url = self.attachment_url
         if url is None:

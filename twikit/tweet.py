@@ -628,8 +628,8 @@ class Tweet:
         --------
         >>> tweet_text = 'Example text'
         >>> media_ids = [
-        ...     client.upload_media('image1.png'),
-        ...     client.upload_media('image2.png')
+        ...     await client.upload_media('image1.png'),
+        ...     await client.upload_media('image2.png')
         ... ]
         >>> await tweet.reply(
         ...     tweet_text,
@@ -645,7 +645,7 @@ class Tweet:
         )
 
     async def get_retweeters(
-        self, count: str = 40, cursor: str | None = None
+        self, count: int = 40, cursor: str | None = None
     ) -> Result[User]:
         """
         Retrieve users who retweeted the tweet.
@@ -664,27 +664,24 @@ class Tweet:
 
         Examples
         --------
-        >>> tweet_id = '...'
-        >>> retweeters = tweet.get_retweeters()
+        >>> retweeters = await tweet.get_retweeters()
         >>> print(retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_retweeters = retweeters.next()  # Retrieve more retweeters.
+        >>> more_retweeters = await retweeters.next()  # Retrieve more retweeters.
         >>> print(more_retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
         return await self._client.get_retweeters(self.id, count, cursor)
 
     async def get_favoriters(
-        self, count: str = 40, cursor: str | None = None
+        self, count: int = 40, cursor: str | None = None
     ) -> Result[User]:
         """
         Retrieve users who favorited a specific tweet.
 
         Parameters
         ----------
-        tweet_id : :class:`str`
-            The ID of the tweet.
         count : :class:`int`, default=40
             The maximum number of users to retrieve.
         cursor : :class:`str`, default=None
@@ -697,12 +694,11 @@ class Tweet:
 
         Examples
         --------
-        >>> tweet_id = '...'
-        >>> favoriters = tweet.get_favoriters()
+        >>> favoriters = await tweet.get_favoriters()
         >>> print(favoriters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
 
-        >>> more_favoriters = favoriters.next()  # Retrieve more favoriters.
+        >>> more_favoriters = await favoriters.next()  # Retrieve more favoriters.
         >>> print(more_favoriters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
