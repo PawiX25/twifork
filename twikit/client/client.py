@@ -308,6 +308,18 @@ def _page_errors(
     return fatal_errors({'errors': response.get('errors')})
 
 
+def _raise_page_errors(
+    response: dict, message: str, key: str = 'instructions'
+) -> None:
+    """
+    Raises when X sent errors in place of a page, which otherwise reads as an
+    empty one. A timeline with nothing on it still has its `instructions`.
+    """
+    errors = _page_errors(response, key)
+    if errors:
+        raise TwitterException(errors[0].get('message') or message)
+
+
 class Client:
     """
     A client for interacting with the Twitter API.
@@ -1812,6 +1824,7 @@ class Client:
             similar to the specified tweet.
         """
         response, _ = await self.gql.similar_posts(tweet_id)
+        _raise_page_errors(response, 'Failed to retrieve similar tweets.')
         items_ = find_dict(response, 'entries', find_one=True)
         results = []
         if not items_:
@@ -1867,6 +1880,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.user_highlights_tweets(user_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the highlights.')
 
         instructions = first_dict(response, 'instructions', [])
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
@@ -3085,6 +3099,9 @@ class Client:
             List of ScheduledTweet objects representing the scheduled tweets.
         """
         response, _ = await self.gql.fetch_scheduled_tweets()
+        _raise_page_errors(
+            response, 'Failed to retrieve the scheduled tweets.', 'scheduled_tweet_list'
+        )
         tweets = first_dict(response, 'scheduled_tweet_list', [])
         return [ScheduledTweet(self, tweet) for tweet in tweets]
 
@@ -3115,6 +3132,7 @@ class Client:
         type1: favoriters
         """
         response, _ = await f(tweet_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the users.')
         items_ = find_dict(response, 'entries', True)
         if not items_:
             return Result([])
@@ -3515,6 +3533,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.home_timeline(count, seen_tweet_ids, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the timeline.')
         items = first_dict(response, 'entries', [])
         next_cursor = last_cursor(items)
         results = []
@@ -3581,6 +3600,7 @@ class Client:
         ...
         """
         response, _ = await self.gql.home_latest_timeline(count, seen_tweet_ids, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the timeline.')
         items = first_dict(response, 'entries', [])
         next_cursor = last_cursor(items)
         results = []
@@ -3839,6 +3859,7 @@ class Client:
             response, _ = await self.gql.bookmarks(count, cursor)
         else:
             response, _ = await self.gql.bookmark_folder_timeline(count, cursor, folder_id)
+        _raise_page_errors(response, 'Failed to retrieve the bookmarks.')
 
         items_ = find_dict(response, 'entries', find_one=True)
         if not items_:
@@ -4286,6 +4307,7 @@ class Client:
         ]
         if not entries:
             if not retry:
+                _raise_page_errors(response, 'Failed to retrieve the trends.')
                 return []
             # Retrying passed `retry` through unchanged, so a category that
             # never yields trends recursed until X rate-limited the account -
@@ -4293,6 +4315,7 @@ class Client:
             # made this look like "get_trends never returns". Count down.
             attempts_left = (retry - 1) if isinstance(retry, int) and retry is not True else 2
             if attempts_left <= 0:
+                _raise_page_errors(response, 'Failed to retrieve the trends.')
                 return []
             # A Twitter hiccup can drop the trend entries; give it a couple of
             # tries, then accept that the category has nothing to show.
@@ -4322,6 +4345,7 @@ class Client:
         <Trend name="...">
         """
         response, _ = await self.gql.explore_page()
+        _raise_page_errors(response, 'Failed to retrieve the trends.')
         entries = first_dict(response, 'entries', [])
         results = []
         for entry in entries:
@@ -4380,6 +4404,7 @@ class Client:
                 user_result.get('message') or
                 'The account is protected, suspended or deactivated.'
             )
+        _raise_page_errors(response, 'Failed to retrieve the users.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -4553,6 +4578,7 @@ class Client:
         .get_lists
         """
         response, _ = await self.gql.combined_lists(user_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the lists.')
 
         entries_ = find_dict(response, 'entries', find_one=True)
         if not entries_:
@@ -5816,6 +5842,7 @@ class Client:
         Base function to retrieve the users associated with a list.
         """
         response, _ = await f(list_id, count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the users.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -6150,6 +6177,9 @@ class Client:
         >>> more_communities = await communities.next()
         """
         response, _ = await self.gql.search_community(query, cursor)
+        _raise_page_errors(
+            response, 'Failed to search communities.', 'items_results'
+        )
 
         items = first_dict(response, 'items_results', [])
         communities = []
@@ -6250,6 +6280,7 @@ class Client:
             response, _ = await self.gql.community_tweets_timeline(community_id, 'Recency', count, cursor)
         else:
             raise ValueError(f'Invalid tweet_type: {tweet_type}')
+        _raise_page_errors(response, 'Failed to retrieve the tweets.')
 
         # X omits the bottom cursor on the last page, which left this
         # unbound and raised UnboundLocalError instead of ending the walk.
@@ -6319,6 +6350,7 @@ class Client:
         >>> more_tweets = await tweets.next()  # Retrieve more tweets
         """
         response, _ = await self.gql.communities_main_page_timeline(count, cursor)
+        _raise_page_errors(response, 'Failed to retrieve the tweets.')
         items = first_dict(response, 'entries', [])
         tweets = []
         for item in items:
@@ -6444,6 +6476,9 @@ class Client:
         Base function to retrieve community users.
         """
         response, _ = await f(community_id, count, cursor)
+        _raise_page_errors(
+            response, 'Failed to retrieve the users.', 'items_results'
+        )
 
         items = first_dict(response, 'items_results', [])
         users = []
@@ -6541,6 +6576,7 @@ class Client:
             List of retrieved tweets.
         """
         response, _ = await self.gql.community_tweet_search_module_query(community_id, query, count, cursor)
+        _raise_page_errors(response, 'Failed to search tweets.')
 
         items = first_dict(response, 'entries', [])
         tweets = []
