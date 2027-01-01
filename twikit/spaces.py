@@ -2285,7 +2285,7 @@ class Spaces:
         if ice_servers is None:
             # Direct connection by default (see speak() for the TURN note).
             ice_servers = []
-        sid = space.id if isinstance(space, Space) else space
+        sid = space.id if isinstance(space, Space) else _extract_space_id(space)
         attempts = max(1, attempts)
         last_error = None
         for attempt in range(attempts):
