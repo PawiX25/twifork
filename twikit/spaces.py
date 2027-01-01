@@ -528,18 +528,8 @@ class ProxseeApi:
 
     async def post(self, endpoint: str, payload: dict) -> dict:
         await self.login()
-        # The proxsee API serves every endpoint under the bare `/api/v2/`
-        # prefix. The web bundle builds a `twitter/` prefix from the stored
-        # userType. Responses once carried no `type` field and the prefixed
-        # variants answered 404/401 (turnServers was the measured example);
-        # login now returns `"type": "Periscope"` and `twitter/accessChat`
-        # answers 200 too, but the bare path keeps working everywhere.
         try:
-            return await self._http.post(
-                f'{PROXSEE_HOST}/api/v2/{endpoint}',
-                json_data=self._body(payload),
-                headers=self._headers(),
-            )
+            return await self._post_once(endpoint, payload)
         except SpaceError as error:
             if error.status_code != 401:
                 raise
@@ -548,6 +538,17 @@ class ProxseeApi:
         # and repeat the call once.
         self._token = None
         await self.login()
+        return await self._post_once(endpoint, payload)
+
+    async def _post_once(self, endpoint: str, payload: dict) -> dict:
+        """One request with the session at hand, whatever account the
+        client has by now."""
+        # The proxsee API serves every endpoint under the bare `/api/v2/`
+        # prefix. The web bundle builds a `twitter/` prefix from the stored
+        # userType. Responses once carried no `type` field and the prefixed
+        # variants answered 404/401 (turnServers was the measured example);
+        # login now returns `"type": "Periscope"` and `twitter/accessChat`
+        # answers 200 too, but the bare path keeps working everywhere.
         return await self._http.post(
             f'{PROXSEE_HOST}/api/v2/{endpoint}',
             json_data=self._body(payload),
@@ -1909,62 +1910,78 @@ class Spaces:
                 periscope_user_id=self.proxsee.periscope_user_id or '',
                 room_id=broadcast_id or '',
             )
-            await janus.create()
-            await janus.attach()
-            await janus.create_room()
-            await janus.join_as_publisher()
-            publisher_id = None
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                event = await janus.wait_for_event(timeout=10)
-                if event is None:
-                    break
-                plugin = (event.get('plugindata') or {}).get('data') or {}
-                if plugin.get('videoroom') == 'joined':
-                    publisher_id = plugin.get('id')
-                    break
-                if publisher_id is not None:
-                    break
-            if publisher_id is None:
-                await janus.close()
-                # Clean up the broadcast so we never leave a zombie space.
+            try:
+                await janus.create()
+                await janus.attach()
+                await janus.create_room()
+                await janus.join_as_publisher()
+                publisher_id = None
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    event = await janus.wait_for_event(timeout=10)
+                    if event is None:
+                        break
+                    plugin = (event.get('plugindata') or {}).get('data') or {}
+                    if plugin.get('videoroom') == 'joined':
+                        publisher_id = plugin.get('id')
+                        break
+                    if publisher_id is not None:
+                        break
+                if publisher_id is None:
+                    raise SpaceError(
+                        'could not obtain Janus publisher id; '
+                        'space creation aborted'
+                    )
+                payload = {
+                    'broadcast_id': broadcast_id,
+                    'status': title,
+                    'topics': topics or [],
+                    'conversation_controls': conversation_controls,
+                    'mentioned_twitter_user_ids': [],
+                    'janus_publisher_id': publisher_id,
+                    'janus_room_id': broadcast_id,
+                    'webrtc_handle_id': janus.handler_id,
+                    'webrtc_session_id': janus.session_id,
+                    **(publish_extra or {}),
+                }
+                await self.proxsee.publish_broadcast(payload)
+                # Register the host as the space admin in chatman (the web
+                # client's `adminInvite` right after publishBroadcast). Without
+                # this the host shows up muted and listeners hear nothing.
                 try:
-                    await self.proxsee.end_broadcast(broadcast_id)
+                    await self.chatman.initialize(
+                        resp.get('access_token'), broadcast_id
+                    )
+                    await self.chatman.admin_invite(
+                        broadcast_id, [str(broadcast.get('twitter_id') or '')]
+                    )
                 except SpaceError:
                     pass
-                raise SpaceError(
-                    'could not obtain Janus publisher id; '
-                    'space creation aborted'
-                )
-            payload = {
-                'broadcast_id': broadcast_id,
-                'status': title,
-                'topics': topics or [],
-                'conversation_controls': conversation_controls,
-                'mentioned_twitter_user_ids': [],
-                'janus_publisher_id': publisher_id,
-                'janus_room_id': broadcast_id,
-                'webrtc_handle_id': janus.handler_id,
-                'webrtc_session_id': janus.session_id,
-                **(publish_extra or {}),
-            }
-            await self.proxsee.publish_broadcast(payload)
-            # Register the host as the space admin in chatman (the web
-            # client's `adminInvite` right after publishBroadcast). Without
-            # this the host shows up muted and listeners hear nothing.
-            try:
-                await self.chatman.initialize(
-                    resp.get('access_token'), broadcast_id
-                )
-                await self.chatman.admin_invite(
-                    broadcast_id, [str(broadcast.get('twitter_id') or '')]
-                )
-            except SpaceError:
-                pass
-            # The room/publisher registration has served its purpose; tear
-            # the Janus session down. The space stays live (host reconnects
-            # with reconnectHost when it starts sending audio).
-            await janus.close()
+                # The room/publisher registration has served its purpose;
+                # tear the Janus session down. The space stays live (host
+                # reconnects with reconnectHost when it starts sending
+                # audio).
+                await janus.close()
+            except BaseException:
+                # The caller gets no broadcast to end, so never leave one
+                # behind. It belongs to the account that created it, even
+                # if the client has another one by now.
+                try:
+                    await self.proxsee._post_once(
+                        'endBroadcast', {'broadcast_id': broadcast_id}
+                    )
+                except Exception as error:
+                    # 404 is a broadcast that is over.
+                    if getattr(error, 'status_code', None) != 404:
+                        warnings.warn(
+                            f'Creating Space {broadcast_id} failed, and it '
+                            f'could not be ended either, so it may still be '
+                            f'live: {error!r}',
+                            RuntimeWarning,
+                            stacklevel=2,
+                        )
+                await janus.close()
+                raise
         return resp
 
     async def end_space(self, space_id: str) -> None:
