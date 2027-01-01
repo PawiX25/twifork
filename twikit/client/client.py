@@ -180,6 +180,53 @@ def _curl_cookies(jar: Cookies, url: str) -> CookieJar:
     return cookies
 
 
+def _cookies_from_export(cookies: list) -> dict:
+    """
+    Name and value of the cookies in a browser export that belong to X.
+
+    An export holds every site of the browser, and everything the client is
+    given goes to X. x.com and twitter.com can also be signed in to different
+    accounts in it; only the one on x.com is taken then.
+    """
+    # In the order in which they are preferred. A cookie without a domain can
+    # belong to either of the two.
+    sites = {DOMAIN: {}, '': {}, 'twitter.com': {}}
+    for cookie in cookies:
+        if not (isinstance(cookie, dict)
+                and 'name' in cookie and 'value' in cookie):
+            continue
+        domain = str(cookie.get('domain') or '').lower()
+        host = domain.lstrip('.')
+        for site in sites:
+            if host == site or (site and host.endswith(f'.{site}')):
+                break
+        else:
+            continue
+        # The session cookies are the ones for the whole site; X also leaves
+        # copies for single hosts, which are not renewed.
+        scope = (
+            (cookie.get('path') or '/') == '/',
+            domain == f'.{site}', host == site
+        )
+        name = cookie['name']
+        if name not in sites[site] or scope >= sites[site][name][0]:
+            sites[site][name] = (scope, cookie['value'])
+
+    account = None
+    result = {}
+    for found in sites.values():
+        if 'auth_token' in found:
+            token = found['auth_token'][1]
+            if account is None:
+                account = token
+            elif token != account:
+                # The rest of this site belongs to the other account too.
+                continue
+        for name, (_, value) in found.items():
+            result.setdefault(name, value)
+    return result
+
+
 def _conversation_author_id(item: dict) -> str | None:
     """Author id of one entry inside a profile-conversation module."""
     result = (
@@ -581,13 +628,11 @@ class Client:
         # X renews ct0 for .x.com only. The old one left under .twitter.com
         # was then read for the CSRF header, and every later request failed
         # with 403, code 353.
-        for cookie in list(self.http.cookies.jar):
-            if (cookie.name == 'ct0' and cookie.domain == f'.{DOMAIN}'
-                    and cookie.path == '/'
-                    and cookie.value != self._get_csrf_token()):
-                for domain in COOKIE_DOMAINS:
-                    if domain != cookie.domain:
-                        self.http.cookies.set('ct0', cookie.value, domain=domain)
+        ct0 = self.http.cookies.get('ct0', domain=f'.{DOMAIN}', path='/')
+        if ct0 is not None:
+            for domain in COOKIE_DOMAINS:
+                if self.http.cookies.get('ct0', domain=domain, path='/') != ct0:
+                    self.http.cookies.set('ct0', ct0, domain=domain)
 
     @property
     def proxy(self) -> str:
@@ -1199,11 +1244,15 @@ class Client:
         # dict(jar) raises CookieConflict as soon as X sets the same name for
         # two domains - __cf_bm does exactly that - and this is called on
         # every transaction-id handshake, so the whole client would die on a
-        # duplicate. Walk the jar instead, last value wins.
+        # duplicate. Walk the jar instead, last value wins - unless there is one
+        # for .x.com: X renews ct0 there only, so any other copy can be old.
         cookies = {}
+        renewed = {}
         for cookie in self.http.cookies.jar:
             cookies[cookie.name] = cookie.value
-        return cookies
+            if cookie.domain == f'.{DOMAIN}' and cookie.path == '/':
+                renewed[cookie.name] = cookie.value
+        return cookies | renewed
 
     def save_cookies(self, path: str) -> None:
         """
@@ -1274,7 +1323,18 @@ class Client:
             as exported by a browser / Playwright / the "EditThisCookie"
             extension (each item a dict with ``name`` and ``value``) is also
             accepted, so you can log in once in a real browser and reuse the
-            exported jar directly.
+            exported jar directly. Items whose ``domain`` is another site than
+            x.com or twitter.com are left out. If the two sites are signed in
+            to different accounts, the one on x.com is used.
+        clear_cookies : :class:`bool`, default=False
+            Whether to drop the cookies the client already has. With an
+            ``auth_token`` other than the current one they are dropped
+            either way, since they belong to the previous account.
+
+        Raises
+        ------
+        ValueError
+            If a list holds cookies, but none of them for X.
 
         Examples
         --------
@@ -1293,20 +1353,26 @@ class Client:
         # sequence element", so normalise it here - login once in a browser,
         # export the jar, reuse it as-is.
         if isinstance(cookies, list):
-            cookies = {
-                c['name']: c['value']
-                for c in cookies
-                if isinstance(c, dict) and 'name' in c and 'value' in c
-            }
+            exported = cookies
+            cookies = _cookies_from_export(exported)
+            if exported and not cookies:
+                # Carrying on would leave the previous account active.
+                raise ValueError(
+                    f'The list holds no cookies of {DOMAIN}; export them from '
+                    'a browser that is logged in to X.'
+                )
         account = self.get_cookies().get('auth_token')
         new_account = dict(cookies).get(
             'auth_token', None if clear_cookies else account
         )
         if new_account != account:
-            # Another account gets a jar of its own. Requests of the previous
-            # one may still be running, and what X sets in answer to them
-            # used to end up among the new account's cookies.
-            self.http.cookies = None if clear_cookies else self.http.cookies
+            # Only what was set before there was an account is carried over:
+            # the ct0, twid and kdt of the previous one used to be sent along
+            # with the new auth_token.
+            self._start_session(
+                self.http.cookies if account is None and not clear_cookies
+                else None
+            )
         elif clear_cookies:
             self.http.cookies.clear()
         # Updating from a plain dict produces cookies with no domain, and
@@ -1333,9 +1399,6 @@ class Client:
         # to the session that fetched them, so they have to go as well.
         self._user_id = None
         self.client_transaction.reset()
-        if self.get_cookies().get('auth_token') != account:
-            # Spaces logs in to its own API and kept acting as the old account.
-            self.spaces = Spaces(self)
 
     def load_cookies(self, path: str) -> None:
         """
