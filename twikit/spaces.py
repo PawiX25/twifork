@@ -2577,7 +2577,7 @@ class Spaces:
             'X does not let this account join the room without approval '
             '(audiospace/join answered can_auto_join=false). Ask to speak '
             'with request_to_speak() and wait for the host, or listen over '
-            'HLS with stream_url().'
+            'HLS with stream_audio().'
         )
 
     # -- chat --------------------------------------------------------------

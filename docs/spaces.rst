@@ -121,6 +121,8 @@ Accounts and proxy
   of ``client.proxy`` the next HTTP call uses the new one; call
   ``await chat.connect()`` to open the chat again through it, and start
   ``chat.listen()`` again.
+* **Open audio also stays on the proxy it was opened with.** Close the
+  session and open it again to move it.
 
 Under the hood
 --------------
@@ -193,7 +195,7 @@ Speaking flow (measured):
   speaker, so it only works where X answers ``can_auto_join: true``. On a
   Space that requires approval it raises :class:`SpaceError` straight away;
   use ``request_to_speak()`` and wait for the host, or listen over HLS
-  (``stream_url()``) like the web client does.
+  (``stream_audio()``) like the web client does.
 * ``raise_hand``/``lower_hand`` are role-dependent emoji reaction
   endpoints. The host on their own session and approved active speakers
   can raise and lower a hand; a listener still waiting for approval gets
@@ -231,7 +233,9 @@ Audio and proxies:
   credentials. No other socket is opened, no STUN server is asked, and the
   session description sent to X holds no address. TCP repeats lost packets
   instead of skipping them, so a bad line is heard as gaps; audio that a slow
-  proxy cannot keep up with is dropped rather than played late.
+  proxy cannot keep up with is dropped rather than played late. The same
+  happens when the way through the proxy becomes more than half a second
+  slower during a session; open the session again then.
 * **The proxy has to allow the port**, 40002 in January 2027. SOCKS5 proxies
   usually do, while many HTTP proxies allow 443 only. For those pass
   ``ice_servers`` with a TURN server of your own that is reached over TCP on
