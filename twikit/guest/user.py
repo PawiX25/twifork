@@ -116,7 +116,8 @@ class User:
         label = data.get('parody_commentary_fan_label')
         self.parody_commentary_fan_label: str | None = (
             None if label in (None, 'None') else label)
-        self.possibly_sensitive: bool = legacy.get('possibly_sensitive', False)
+        self.possibly_sensitive: bool = data.get(
+            'possibly_sensitive', legacy.get('possibly_sensitive', False))
         self.default_profile: bool = legacy.get('default_profile', False)
         self.default_profile_image: bool = legacy.get('default_profile_image', False)
         self.has_custom_timelines: bool = legacy.get('has_custom_timelines', False)
@@ -139,7 +140,9 @@ class User:
         self.statuses_count: int = tweet_counts.get(
             'tweets', legacy.get('statuses_count', 0))
         self.is_translator: bool = legacy.get('is_translator', False)
-        self.translator_type: str = legacy.get('translator_type', '')
+        self.translator_type: str = subobject(
+            data, 'profile_translation'
+        ).get('translator_type', legacy.get('translator_type', ''))
         self.withheld_in_countries: list[str] = legacy.get('withheld_in_countries', [])
         self.protected: bool = privacy.get('protected', legacy.get('protected', False))
 
