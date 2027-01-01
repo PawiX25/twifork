@@ -30,7 +30,15 @@ from ..errors import (
     UserNotFound,
     UserUnavailable
 )
-from ..utils import Result, find_dict, find_entry_by_type, first_dict, httpx_transport_to_url, subobject
+from ..utils import (
+    Result,
+    fatal_errors,
+    find_dict,
+    find_entry_by_type,
+    first_dict,
+    httpx_transport_to_url,
+    subobject
+)
 from ..x_client_transaction import ClientTransaction
 from .tweet import Tweet
 from .user import User
@@ -60,6 +68,33 @@ def tweet_from_data(client: GuestClient, data: dict) -> Tweet:
 
     user_data = user_results['result']
     return Tweet(client, tweet_data, User(client, user_data))
+
+
+def _timeline_instructions(response: dict) -> list:
+    """
+    The instructions of a user timeline, empty when X sent none.
+
+    An id X cannot parse answers with errors and no `data`, a protected
+    account with a bare UserUnavailable. Both read as an account without
+    tweets, so they are raised.
+    """
+    instructions = first_dict(response, 'instructions')
+    if isinstance(instructions, list):
+        return instructions
+    if not isinstance(response, dict):
+        return []
+    user = subobject(subobject(subobject(response, 'data'), 'user'), 'result')
+    if user.get('__typename') == 'UserUnavailable':
+        raise UserUnavailable(
+            user.get('message') or
+            'The account is protected, suspended or deactivated.'
+        )
+    errors = fatal_errors({'errors': response.get('errors')})
+    if errors:
+        raise TwitterException(
+            errors[0].get('message') or 'Failed to retrieve the tweets.'
+        )
+    return []
 
 
 class _TransactionSession:
@@ -535,10 +570,7 @@ class GuestClient:
             'Tweets': self.gql.user_tweets,
         }[tweet_type]
         response, _ = await f(user_id, count, None)
-        instructions_ = find_dict(response, 'instructions', True)
-        if not instructions_:
-            return []
-        instructions = instructions_[0]
+        instructions = _timeline_instructions(response)
         # An account with no tweets has no TimelineAddEntries instruction.
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
         if instruction is None:
@@ -623,7 +655,7 @@ class GuestClient:
         """
         response, _ = await self.gql.user_highlights_tweets(user_id, count, cursor)
 
-        instructions = first_dict(response, 'instructions', [])
+        instructions = _timeline_instructions(response)
         instruction = find_entry_by_type(instructions, 'TimelineAddEntries')
         if instruction is None:
             return Result.empty()
