@@ -1281,9 +1281,11 @@ class SpaceVoiceSession:
         room_id: str = '',
         http: _Http | None = None,
         on_audio_track=None,
+        direct: bool = False,
     ):
         self._http = http or _Http()
         self._owns_http = http is None
+        self._direct = direct
         self.periscope_user_id = periscope_user_id
         self.room_id = room_id
         self.janus = JanusClient(
@@ -1306,7 +1308,8 @@ class SpaceVoiceSession:
         self.remote_audio = None  # aiortc AudioStreamTrack when listening
         self.on_audio_track = on_audio_track
 
-    def _require_aiortc(self):
+    @staticmethod
+    def _require_aiortc():
         try:
             import aiortc  # noqa: F401
         except ImportError:
@@ -1316,10 +1319,13 @@ class SpaceVoiceSession:
             ) from None
         return __import__('aiortc')
 
-    @staticmethod
-    def _make_peer_connection(aiortc, ice_servers: list[dict] | None):
+    def _make_peer_connection(self, aiortc, ice_servers: list[dict] | None):
         """Build an RTCPeerConnection, honouring TURN servers via
         RTCConfiguration (aiortc does not accept `iceServers=` directly)."""
+        proxy = getattr(self._http._owner, '_proxy', None)
+        if proxy is not None and not self._direct:
+            from .spaces_audio import relay_peer_connection
+            return relay_peer_connection(aiortc, ice_servers, proxy)
         if not ice_servers:
             return aiortc.RTCPeerConnection()
         try:
@@ -2256,6 +2262,27 @@ class Spaces:
             should_auto_join=should_auto_join,
         )
 
+    async def _audio_ice_servers(
+        self, ice_servers: list[dict] | None, direct: bool
+    ) -> list[dict]:
+        if self._client._proxy is None or direct:
+            # Default to DIRECT connection (no TURN). In August 2026 a
+            # publisher with X's TURN server in its ice_servers lost the
+            # audio after ~60s (see docs/spaces.rst).
+            return [] if ice_servers is None else ice_servers
+        # Checked before anything is joined or reconnected.
+        from .spaces_audio import require_relay_policy, turn_server
+        require_relay_policy(SpaceVoiceSession._require_aiortc())
+        if ice_servers is None:
+            turn = await self.proxsee.get_turn_servers()
+            ice_servers = [{
+                'urls': turn.get('uris'),
+                'username': turn.get('username'),
+                'credential': turn.get('password'),
+            }]
+        turn_server(ice_servers)
+        return ice_servers
+
     async def speak(
         self,
         space: Space | str,
@@ -2264,6 +2291,7 @@ class Spaces:
         audio_track=None,
         ice_servers: list[dict] | None = None,
         session_uuid: str | None = None,
+        direct: bool = False,
         **join_kwargs,
     ) -> SpaceVoiceSession:
         """
@@ -2279,7 +2307,13 @@ class Spaces:
         Pass ``session_uuid`` to reuse an existing chatman session (e.g.
         after the host approved your raise-hand request — joining again
         with a fresh session is not needed and may be rejected).
+
+        When the client has a proxy, the audio goes through it by way of X's
+        TURN server, and a :class:`SpaceError` is raised if that is not
+        possible. ``direct=True`` connects without the proxy instead, which
+        shows your real IP address to X.
         """
+        ice_servers = await self._audio_ice_servers(ice_servers, direct)
         sp = space if isinstance(space, Space) else await self.get_space(space)
         if session_uuid is None:
             joined = await self.join(sp, **join_kwargs)
@@ -2294,14 +2328,6 @@ class Spaces:
         if not janus_jwt or not webrtc_gw_url:
             raise SpaceError(f'negotiate returned no janus info: {neg}')
 
-        if ice_servers is None:
-            # Default to DIRECT connection (no TURN). X's TURN server
-            # (turns:turn.pscp.tv:443) tears the TLS connection down after
-            # ~60s, killing the media path and making the SFU drop the
-            # publisher. Pass explicit ice_servers to enable TURN/relay
-            # when direct connectivity is unavailable.
-            ice_servers = []
-
         session = SpaceVoiceSession(
             janus_url=webrtc_gw_url,
             vid_man_token=janus_jwt,
@@ -2311,6 +2337,7 @@ class Spaces:
             periscope_user_id=self.proxsee.periscope_user_id or '',
             room_id=sp.id or '',
             http=self._http,
+            direct=direct,
         )
         if audio_track is None and on_audio_track is not None:
             audio_track = on_audio_track(session)
@@ -2350,6 +2377,7 @@ class Spaces:
         audio_track=None,
         ice_servers: list[dict] | None = None,
         publish_extra: dict | None = None,
+        direct: bool = False,
     ) -> SpaceVoiceSession:
         """
         Open the host voice session for a Space created by
@@ -2362,9 +2390,9 @@ class Spaces:
         live audio is needed.
 
         The full web-client host flow is applied: attach a second
-        videoroom handle, TURN-less direct ICE by
-        default (X's TURN tears down after ~60s), then best-effort
-        ``unmuteSpeaker`` + ``stream/publish`` after the SDP offer.
+        videoroom handle, TURN-less direct ICE unless the client has a
+        proxy, then best-effort ``unmuteSpeaker`` + ``stream/publish`` after
+        the SDP offer. See :meth:`speak` for proxies and ``direct``.
         """
         resp = created
         broadcast = resp.get('broadcast') or {}
@@ -2373,9 +2401,7 @@ class Spaces:
             raise SpaceError('create_space response has no broadcast id')
         if audio_track is None:
             raise SpaceError('host() requires an audio_track')
-        if ice_servers is None:
-            # Direct connection by default (see speak() for the TURN note).
-            ice_servers = []
+        ice_servers = await self._audio_ice_servers(ice_servers, direct)
         # The current web client reconnects the host before opening media.
         # Besides fresh Janus credentials this supplies the host's real
         # Chatman session UUID, required by moderation and stream bookkeeping.
@@ -2403,6 +2429,7 @@ class Spaces:
             periscope_user_id=self.proxsee.periscope_user_id or '',
             room_id=broadcast_id,
             http=self._http,
+            direct=direct,
         )
         await session.connect(
             ice_servers,
@@ -2454,15 +2481,14 @@ class Spaces:
         on_audio_track=None,
         ice_servers: list[dict] | None = None,
         attempts: int = 3,
+        direct: bool = False,
     ) -> SpaceVoiceSession:
         """
         Join as listener and open a WebRTC receive session (requires
         aiortc). Simpler listening can be done with HLS: see `stream_url()`
-        + ffmpeg.
+        + ffmpeg. See :meth:`speak` for proxies and ``direct``.
         """
-        if ice_servers is None:
-            # Direct connection by default (see speak() for the TURN note).
-            ice_servers = []
+        ice_servers = await self._audio_ice_servers(ice_servers, direct)
         sid = space.id if isinstance(space, Space) else _extract_space_id(space)
         attempts = max(1, attempts)
         last_error = None
@@ -2494,6 +2520,7 @@ class Spaces:
                     periscope_user_id=self.proxsee.periscope_user_id or '',
                     room_id=sid or '',
                     http=self._http,
+                    direct=direct,
                 )
                 await session.connect(ice_servers, as_publisher=False)
                 if on_audio_track is not None and \

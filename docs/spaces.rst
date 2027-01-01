@@ -222,13 +222,33 @@ Multi-space operation (verified live):
 * ``get_space().participants`` can lag behind real membership — use
   ``get_call_status()`` for authoritative participant/request state.
 
+Audio and proxies:
+
+* **With** ``Client(proxy=...)`` **audio goes through the proxy.**
+  ``speak()``, ``listen()`` and ``host()`` then use X's TURN server over TCP
+  and open that connection through the proxy (``http://``, ``https://`` or
+  ``socks5://``, with or without credentials; no UDP support needed). No
+  other ICE candidate is gathered, so X sees neither your address nor a
+  packet from it. This needs aiortc 1.16 or newer, and so Python 3.11.
+* **If that is not possible they raise** :class:`twikit.spaces.SpaceError`
+  instead of connecting directly, for instance when the proxy refuses the
+  connection or ``ice_servers`` holds no TURN server with
+  ``transport=tcp``.
+* **Pass** ``direct=True`` to connect without the proxy. That was the
+  behaviour before 2.5.3 and shows your real IP address to X.
+* Only the client's own ``proxy`` counts. A proxy taken from environment
+  variables such as ``HTTPS_PROXY`` carries the HTTP requests but not the
+  audio.
+
 WebRTC voice notes (learned the hard way against the production SFU):
 
-* **No TURN by default.** ``speak()`` / ``listen()`` connect directly
-  (host candidates only) unless you pass ``ice_servers`` explicitly.
-  X's TURN server (``turns:turn.pscp.tv:443``) tears the TLS connection
-  down after ~60s, which silently kills the media path and makes the
-  SFU drop the publisher. Direct connectivity avoids this entirely.
+* **No TURN without a proxy.** ``speak()`` / ``listen()`` / ``host()``
+  connect directly unless you pass ``ice_servers`` explicitly. In August
+  2026 a publisher with X's TURN server (``turns:turn.pscp.tv:443``) in its
+  ``ice_servers`` lost the audio after ~60s. aioice before 0.11 stops the
+  whole connection when an unused TURN connection is closed by its server,
+  which reproduces this exactly; whether X also closes a TURN connection
+  that is carrying audio has not been measured.
 * **Publishers do not subscribe to their own feed.** ``host()`` and
   ``speak()`` attach a second videoroom handle on the same Janus session,
   as the web client does, but subscribe to nothing on it - the web client
