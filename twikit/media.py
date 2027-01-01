@@ -123,8 +123,11 @@ class Media:
         return response.content
 
     async def download(self, output_path: str) -> None:
+        # Fetched first: opening the file truncates it, so a refused download
+        # destroyed the copy already there.
+        content = await self.get()
         with open(output_path, 'wb') as f:
-            f.write(await self.get())
+            f.write(content)
 
     def __repr__(self) -> str:
         return f'<{self.__class__.__name__} id={self.id}>'
@@ -200,8 +203,11 @@ class Stream:
         output_path : :class:`str`
             The path where the downloaded file will be saved.
         """
+        # Fetched first: opening the file truncates it, so a refused download
+        # destroyed the copy already there.
+        content = await self.get()
         with open(output_path, 'wb') as f:
-            f.write(await self.get())
+            f.write(content)
 
     def __repr__(self) -> str:
         return f'<Stream url="{self.url}">'
