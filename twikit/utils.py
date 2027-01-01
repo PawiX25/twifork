@@ -55,7 +55,9 @@ class Result(Generic[T]):
         Cursor used to obtain the next result. Points past any buffered
         surplus - see the warning above.
     previous_cursor : :class:`str`
-        Cursor used to obtain the previous result.
+        Cursor used to obtain the previous result. Points before everything
+        X sent along with this page, so on a page served from the buffer use
+        :func:`previous` instead.
     """
 
     def __init__(
@@ -87,11 +89,17 @@ class Result(Generic[T]):
         """
         if self.__overflow:
             page, rest = limited(self.__overflow, self.__page_size)
+
+            # The page before a buffered one is this one. Asking X with the
+            # top cursor goes to before everything that arrived and skipped it.
+            async def fetch_previous_result() -> Result[T]:
+                return self
+
             return Result(
                 page,
                 self.__fetch_next_result,
                 self.next_cursor,
-                self.__fetch_previous_result,
+                fetch_previous_result,
                 self.previous_cursor,
                 rest,
                 self.__page_size
