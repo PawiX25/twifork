@@ -245,7 +245,8 @@ TWEET_RESULT_BY_REST_ID_FEATURES = {
     'verified_phone_label_enabled': False,
     'responsive_web_graphql_skip_user_profile_image_extensions_enabled': False,
     'responsive_web_graphql_timeline_navigation_enabled': True,
-    'responsive_web_enhance_cards_enabled': False
+    'responsive_web_enhance_cards_enabled': False,
+    'profile_label_improvements_pcf_label_in_post_enabled': True
 }
 
 USER_HIGHLIGHTS_TWEETS_FEATURES = {
@@ -272,7 +273,8 @@ USER_HIGHLIGHTS_TWEETS_FEATURES = {
     'rweb_video_timestamps_enabled': True,
     'longform_notetweets_rich_text_read_enabled': True,
     'longform_notetweets_inline_media_enabled': True,
-    'responsive_web_enhance_cards_enabled': False
+    'responsive_web_enhance_cards_enabled': False,
+    'profile_label_improvements_pcf_label_in_post_enabled': True
 }
 
 SEARCH_TIMELINE_FEATURES = {
