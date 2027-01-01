@@ -90,7 +90,9 @@ class Tweet:
     urls : :class:`list`
         Information about URLs contained in the tweet.
     full_text : :class:`str` | None
-        The full text of the tweet.
+        The full text of the tweet. For a retweet this is the retweeted
+        tweet's text, because a retweet's own copy is truncated at 140
+        characters - use :attr:`text` for the raw ``RT @user: ...`` form.
     """
 
     def __init__(self, client: GuestClient, data: dict, user: User = None) -> None:
@@ -160,18 +162,19 @@ class Tweet:
             self.retweeted_tweet = None
 
         note_tweet_results = find_dict(data, 'note_tweet_results', find_one=True)
-        self.full_text: str = self.text
+        # Keep the potentially truncated RT wrapper in text.
+        self.full_text: str = (
+            self.retweeted_tweet.full_text if self.retweeted_tweet else self.text
+        )
         if note_tweet_results:
-            text_list = find_dict(note_tweet_results, 'text', find_one=True)
-            if text_list:
-                self.full_text = text_list[0]
+            note_result = subobject(note_tweet_results[0] or {}, 'result')
+            if isinstance(note_result.get('text'), str):
+                self.full_text = note_result['text']
 
             # Neither `result` nor `entity_set` is guaranteed - a note tweet
             # whose entities X could not resolve arrives without them, and
             # indexing straight through turned that into a KeyError.
-            entity_set = subobject(
-                subobject(note_tweet_results[0], 'result'), 'entity_set'
-            )
+            entity_set = subobject(note_result, 'entity_set')
             self.urls: list = entity_set.get('urls', [])
             hashtags = entity_set.get('hashtags', [])
         else:
