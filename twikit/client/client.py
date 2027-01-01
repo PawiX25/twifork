@@ -11,13 +11,15 @@ import re
 
 import warnings
 from functools import partial
+from http.cookiejar import CookieJar
 from typing import Any, AsyncGenerator, Awaitable, Callable, Literal
 from urllib.parse import urlparse
 
 import filetype
 import pyotp
 from httpx import (
-    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, Request, Response
+    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, Request, Response,
+    TooManyRedirects
 )
 from httpx._utils import URLPattern
 
@@ -145,6 +147,24 @@ class _TransactionSession:
         return await self._client._send(
             method, url, jar=self._cookies, **kwargs
         )
+
+
+def _curl_cookies(jar: Cookies, url: str) -> CookieJar:
+    """
+    The cookies as curl_cffi takes them, with their domain, path and secure
+    flag, so that curl sends only those that belong to the URL.
+    """
+    cookies = CookieJar()
+    for cookie in jar.jar:
+        cookie = copy.copy(cookie)
+        if not cookie.domain:
+            # httpx sends such a cookie to every host.
+            cookie.domain = urlparse(url).hostname or ''
+        # Without the dot it is exactly this host (RFC 6265), not its
+        # subdomains.
+        cookie.domain_specified = cookie.domain.startswith('.')
+        cookies.set_cookie(cookie)
+    return cookies
 
 
 def _conversation_author_id(item: dict) -> str | None:
@@ -294,54 +314,67 @@ class Client:
                     data=payload
                 )
             forwarded['multipart'] = mime
-        # curl_cffi spells this allow_redirects and defaults it to True, httpx
-        # calls it follow_redirects and defaults to False. Passing it only when
-        # the caller did left the two transports disagreeing on every other
-        # call, so turning impersonate= on silently started following redirects
-        # - including the /account/access bounce this client checks for.
-        forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
-        # Handing curl_cffi the whole jar as a flat dict strips the domains and
-        # sends every cookie to whatever host is being called - measured:
-        # auth_token, ct0, kdt and twid all went to abs.twimg.com on the
-        # handshake fetch, and to pbs.twimg.com on media downloads. Send only
-        # what belongs to this host.
-        sent = self._cookies_for(url, jar)
-        r = await self._curl_session.request(
-            method, url,
-            cookies=sent,
-            **forwarded
-        )
-        # `Cookies.items()` looks up each name and raises CookieConflict as soon
-        # as one exists for two hosts - and X sets twid on both api.x.com and
-        # abs.twimg.com during the handshake, so the first v1.1 call after it
-        # killed the client. Walk the jar, which carries the domain with it.
-        #
-        # `r.cookies` is the curl session jar, not this response's Set-Cookie,
-        # so copying it wholesale re-imported a host-scoped duplicate of every
-        # cookie we had just sent - which is what resurrected the previous
-        # account's auth_token after a rotation. Take only what actually
-        # changed.
-        for cookie in r.cookies.jar:
-            if sent.get(cookie.name) == cookie.value:
-                continue
-            jar.set(
-                cookie.name, cookie.value, domain=cookie.domain or ''
+        # Redirects are followed here and only when asked for, as httpx does:
+        # curl reports the headers of the last answer alone, so a cookie set
+        # or deleted on the way would be lost, and the handshake has to know
+        # that the request ended up on /account/access.
+        for _ in range(self.http.max_redirects + 1):
+            # Handing curl_cffi a flat dict strips the domains and sends every
+            # cookie to whatever host is being called - measured: auth_token,
+            # ct0, kdt and twid all went to abs.twimg.com on the handshake
+            # fetch, and to pbs.twimg.com on media downloads.
+            try:
+                r = await self._curl_session.request(
+                    method, url,
+                    cookies=_curl_cookies(jar, url),
+                    allow_redirects=False,
+                    **forwarded
+                )
+            finally:
+                # Every request supplies its cookies explicitly, so curl's own
+                # jar is not state we need - and leaving it to accumulate, also
+                # after a failed request, lets the two jars drift and merge
+                # conflicting values into one Cookie header.
+                self._curl_session.cookies.clear()
+            response = Response(
+                status_code=r.status_code,
+                # curl_cffi already decompressed the body; drop encoding/length
+                # headers so httpx doesn't try to decode it a second time.
+                headers=[
+                    (k, v) for k, v in r.headers.multi_items()
+                    if k.lower() not in ('content-encoding', 'content-length')
+                ],
+                content=r.content,
+                request=Request(
+                    method, url, params=forwarded.get('params'),
+                    headers=forwarded.get('headers')
+                ),
             )
-        # Every request supplies its cookies explicitly, so curl's own jar is
-        # not state we need - and leaving it to accumulate lets the two jars
-        # drift and merge conflicting values into one Cookie header.
-        self._curl_session.cookies.clear()
-        # curl_cffi already decompressed the body; drop encoding/length headers
-        # so httpx doesn't try to decode it a second time.
-        resp_headers = {
-            k: v for k, v in r.headers.items()
-            if k.lower() not in ('content-encoding', 'content-length')
-        }
-        return Response(
-            status_code=r.status_code,
-            headers=resp_headers,
-            content=r.content,
-            request=Request(method, url),
+            # Read from this answer, not from `r.cookies`: that is the curl
+            # session jar, with the cookies just sent among them and without
+            # the deleted ones, and copying it back is what resurrected the
+            # previous account's auth_token after a rotation.
+            jar.extract_cookies(response)
+            if not (kwargs.get('follow_redirects', False)
+                    and response.has_redirect_location):
+                return response
+            # httpx decides what the next request looks like, so both
+            # transports follow a redirect alike.
+            request = self.http._build_redirect_request(
+                response.request, response
+            )
+            if request.method != method:
+                for key in ('data', 'json', 'multipart'):
+                    forwarded.pop(key, None)
+            forwarded.pop('params', None)
+            if 'authorization' not in request.headers:
+                forwarded['headers'] = {
+                    k: v for k, v in (forwarded.get('headers') or {}).items()
+                    if k.lower() != 'authorization'
+                }
+            method, url = request.method, str(request.url)
+        raise TooManyRedirects(
+            'Exceeded maximum allowed redirects.', request=request
         )
 
     @property
@@ -1156,28 +1189,6 @@ class Client:
         """
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(self.get_cookies(), f)
-
-    def _cookies_for(
-        self, url: str, jar: Cookies | None = None
-    ) -> dict:
-        """Cookies from the jar that belong to this URL's host."""
-        host = urlparse(url).hostname or ''
-        cookies = {}
-        for cookie in (self.http.cookies if jar is None else jar).jar:
-            domain = cookie.domain or ''
-            if not domain:
-                cookies[cookie.name] = cookie.value
-            elif domain.startswith('.'):
-                # Domain cookie: this host and everything under it.
-                base = domain[1:]
-                if host == base or host.endswith('.' + base):
-                    cookies[cookie.name] = cookie.value
-            elif host == domain:
-                # Host-only cookie (RFC 6265): exactly this host, not its
-                # subdomains. Suffix-matching these sent a cookie X scoped to
-                # x.com out to every *.x.com host as well.
-                cookies[cookie.name] = cookie.value
-        return cookies
 
     def _set_cookie(self, name: str, value: str) -> None:
         ''':meta private:'''
