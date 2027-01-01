@@ -66,12 +66,17 @@ pip install git+https://github.com/PawiX25/twifork.git
 X 的某些端点即使请求本身没问题，也会用 `403`（HTML 页面）拒绝 `httpx` 默认的 TLS 指纹。安装可选的 `curl_cffi` 后端并传入 `impersonate=`，请求就会以真实浏览器的 TLS 指纹发出，从而避开这类 403。
 
 ```python
+from twikit import Client
+
 client = Client('en-US', impersonate='chrome124')
 ```
 
 ## 快速上手
 
-**创建客户端并登录。**
+> **请使用 Cookie 登录，不要使用密码。**
+> X 已停用 `Client.login()` 所依赖的登录流程（`code 366`），密码登录无法使用。请先在浏览器中登录，再导出其 Cookie 使用。
+
+**创建客户端并加载 Cookie。**
 
 ```python
 import asyncio
@@ -80,15 +85,17 @@ from twikit import Client
 client = Client('en-US')
 
 async def main():
-    await client.login(
-        auth_info_1='example_user',
-        auth_info_2='email@example.com',
-        password='password0000',
-        cookies_file='cookies.json'
-    )
+    # 只需要 auth_token 和 ct0
+    client.set_cookies({'auth_token': '...', 'ct0': '...'})
+    # 或者: client.load_cookies('cookies.json')
+
+    if not await client.is_logged_in():
+        raise SystemExit('Cookie 已失效，请重新导出。')
 
 asyncio.run(main())
 ```
+
+以下代码片段写在 `main()` 中、加载 Cookie 之后。
 
 **发布带图片的推文。**
 
@@ -116,7 +123,7 @@ await client.send_dm('123456789', 'Hello')          # 发送私信
 await client.get_trends('trending')                 # 热门趋势
 ```
 
-更多示例（上游的示例同样适用）: https://github.com/d60/twikit/tree/main/examples
+更多示例: https://github.com/PawiX25/twifork/tree/main/examples
 
 ## 特性
 

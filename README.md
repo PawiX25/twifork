@@ -66,6 +66,8 @@ Issues that stem from X-side restrictions (account suspension, Cloudflare/IP blo
 Some X endpoints reject the default `httpx` TLS fingerprint with a `403` (HTML) response even when the request is valid. Installing the optional `curl_cffi` backend and passing `impersonate=` routes requests through a real browser TLS fingerprint, which avoids those 403s:
 
 ```python
+from twikit import Client
+
 client = Client('en-US', impersonate='chrome124')
 ```
 
@@ -105,6 +107,8 @@ async def main():
 asyncio.run(main())
 ```
 
+The snippets below go inside `main()`, after the cookies are loaded.
+
 **Post a tweet with media attached.**
 
 ```python
@@ -131,7 +135,7 @@ await client.send_dm('123456789', 'Hello')          # send a DM
 await client.get_trends('trending')                 # trending topics
 ```
 
-More examples (upstream, still apply): https://github.com/d60/twikit/tree/main/examples
+More examples: https://github.com/PawiX25/twifork/tree/main/examples
 
 ## Features
 

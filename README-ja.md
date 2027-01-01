@@ -66,12 +66,17 @@ pip install git+https://github.com/PawiX25/twifork.git
 X の一部のエンドポイントは、リクエスト自体が正しくても、`httpx` 既定の TLS フィンガープリントを `403`（HTML）で弾いてきます。オプションの `curl_cffi` を入れて `impersonate=` を渡すと、実ブラウザの TLS フィンガープリントで通信し、この種の 403 を避けられます。
 
 ```python
+from twikit import Client
+
 client = Client('en-US', impersonate='chrome124')
 ```
 
 ## 使い方
 
-**クライアントを用意してログイン。**
+> **パスワードではなく Cookie でログインしてください。**
+> `Client.login()` が使うログインフローは X 側で廃止されました（`code 366`）。パスワードによるログインは動作しません。ブラウザでログインし、その Cookie をエクスポートして使ってください。
+
+**クライアントを用意して Cookie を読み込む。**
 
 ```python
 import asyncio
@@ -80,15 +85,17 @@ from twikit import Client
 client = Client('en-US')
 
 async def main():
-    await client.login(
-        auth_info_1='example_user',
-        auth_info_2='email@example.com',
-        password='password0000',
-        cookies_file='cookies.json'
-    )
+    # 必要なのは auth_token と ct0 だけです
+    client.set_cookies({'auth_token': '...', 'ct0': '...'})
+    # または: client.load_cookies('cookies.json')
+
+    if not await client.is_logged_in():
+        raise SystemExit('Cookie の期限が切れています。もう一度エクスポートしてください。')
 
 asyncio.run(main())
 ```
+
+以下のコードは `main()` の中、Cookie を読み込んだ後に書きます。
 
 **画像付きでツイートを投稿。**
 
@@ -116,7 +123,7 @@ await client.send_dm('123456789', 'Hello')          # DM を送る
 await client.get_trends('trending')                 # トレンド
 ```
 
-さらに詳しい例（本家のものがそのまま使えます）: https://github.com/d60/twikit/tree/main/examples
+さらに詳しい例: https://github.com/PawiX25/twifork/tree/main/examples
 
 ## 特長
 

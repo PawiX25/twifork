@@ -56,9 +56,9 @@ Example Code:
        Topic.dm_update('17544932482-174455537996'), # Stream DM update
        Topic.dm_typing('17544932482-174455537996') # Stream DM typing
    }
-   session = client.get_streaming_session(topics)
+   session = await client.get_streaming_session(topics)
 
-   for topic, payload in session:
+   async for topic, payload in session:
        if payload.dm_update:
            conversation_id = payload.dm_update.conversation_id
            user_id = payload.dm_update.user_id
