@@ -156,8 +156,8 @@ class GuestClient:
 
     Parameters
     ----------
-    language : :class:`str` | None, default=None
-        The language code to use in API requests.
+    language : :class:`str` | None, default='en-US'
+        The language code to use in API requests. None sends no language.
     proxy : :class:`str` | None, default=None
         The proxy server URL to use for request
         (e.g., 'http://0.0.0.0:0000').
@@ -176,7 +176,7 @@ class GuestClient:
 
     def __init__(
         self,
-        language: str = 'en-US',
+        language: str | None = 'en-US',
         proxy: str | None = None,
         impersonate: str | None = None,
         **kwargs
@@ -282,11 +282,14 @@ class GuestClient:
         if self.client_transaction.is_inited():
             return
         ct_headers = {
-            'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
             'Cache-Control': 'no-cache',
             'Referer': f'https://{DOMAIN}',
             'User-Agent': self._user_agent
         }
+        if self.language is not None:
+            ct_headers['Accept-Language'] = (
+                f'{self.language},{self.language.split("-")[0]};q=0.9'
+            )
         # Through _send, so impersonate= covers the handshake as well.
         await self.client_transaction.init(
             _TransactionSession(self), ct_headers
