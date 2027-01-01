@@ -137,7 +137,7 @@ Spaces are built on three services:
   ``getScheduledAudioBroadcasts``, …
 * **Janus WebRTC gateway** (``gw-prod-*.pscp.tv``) — the audio room:
   create session → attach ``janus.plugin.videoroom`` → create room → join as
-  publisher/subscriber → SDP exchange. TURN servers come from proxsee.
+  publisher/subscriber → SDP exchange.
 
 Chat history messages are parsed into :class:`twikit.spaces.ChatMessage`.
 The live WebSocket speaks the chatman protocol (``/chatapi/v1/chatnow``,
@@ -225,15 +225,28 @@ Multi-space operation (verified live):
 Audio and proxies:
 
 * **With** ``Client(proxy=...)`` **audio goes through the proxy.**
-  ``speak()``, ``listen()`` and ``host()`` then use X's TURN server over TCP
-  and open that connection through the proxy (``http://``, ``https://`` or
-  ``socks5://``, with or without credentials; no UDP support needed). No
-  other ICE candidate is gathered, so X sees neither your address nor a
-  packet from it. This needs aiortc 1.16 or newer, and so Python 3.11.
+  ``speak()``, ``listen()`` and ``host()`` then connect to X's media server
+  over TCP (ICE-TCP) instead of UDP, and open that connection through the
+  proxy: ``http://``, ``https://`` or ``socks5://``, with or without
+  credentials. No other socket is opened, no STUN server is asked, and the
+  session description sent to X holds no address. TCP repeats lost packets
+  instead of skipping them, so a bad line is heard as gaps; audio that a slow
+  proxy cannot keep up with is dropped rather than played late.
+* **The proxy has to allow the port**, 40002 in January 2027. SOCKS5 proxies
+  usually do, while many HTTP proxies allow 443 only. For those pass
+  ``ice_servers`` with a TURN server of your own that is reached over TCP on
+  port 443; that connection is then opened through the proxy. It needs
+  aiortc 1.16 or newer, and so Python 3.11::
+
+      ice_servers=[{
+          'urls': 'turns:turn.example.com:443?transport=tcp',
+          'username': '...', 'credential': '...',
+      }]
+
+  X itself no longer provides a TURN server: as of January 2027
+  ``turnServers`` names only a STUN server.
 * **If that is not possible they raise** :class:`twikit.spaces.SpaceError`
-  instead of connecting directly, for instance when the proxy refuses the
-  connection or ``ice_servers`` holds no TURN server with
-  ``transport=tcp``.
+  instead of connecting directly.
 * **Pass** ``direct=True`` to connect without the proxy. That was the
   behaviour before 2.5.3 and shows your real IP address to X.
 * ``stream_audio(space)`` listens over HLS through the proxy, without WebRTC,
@@ -251,13 +264,11 @@ Audio and proxies:
 
 WebRTC voice notes (learned the hard way against the production SFU):
 
-* **No TURN without a proxy.** ``speak()`` / ``listen()`` / ``host()``
-  connect directly unless you pass ``ice_servers`` explicitly. In August
-  2026 a publisher with X's TURN server (``turns:turn.pscp.tv:443``) in its
-  ``ice_servers`` lost the audio after ~60s. aioice before 0.11 stops the
-  whole connection when an unused TURN connection is closed by its server,
-  which reproduces this exactly; whether X also closes a TURN connection
-  that is carrying audio has not been measured.
+* **No TURN by default.** Without a proxy ``speak()`` / ``listen()`` /
+  ``host()`` connect directly unless you pass ``ice_servers`` explicitly.
+* **Aborted connections.** When the connection to the media server is lost,
+  ``session.pc.connectionState`` leaves ``connected`` and a listener's track
+  raises ``MediaStreamError``. Nothing reconnects by itself.
 * **Publishers do not subscribe to their own feed.** ``host()`` and
   ``speak()`` attach a second videoroom handle on the same Janus session,
   as the web client does, but subscribe to nothing on it - the web client

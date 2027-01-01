@@ -13,7 +13,7 @@ web-client APIs, reverse-engineered from the current web bundle (2026-08):
 * Chat                      — proxsee accessChat(Public) → chatapi v1
                                (HTTP history + WebSocket)
 * Audio (speak & listen)    — Janus WebRTC videoroom (janus.plugin.videoroom),
-                               TURN servers from proxsee turnServers,
+                               ICE over UDP, or over TCP through a proxy,
                                aiortc for the peer connection (optional)
 
 None of this requires an API key; it uses the same cookie-authenticated
@@ -648,7 +648,8 @@ class ProxseeApi:
         )
 
     async def get_turn_servers(self) -> dict:
-        """Returns {uris, username, password} (TURN servers for WebRTC)."""
+        """Returns {uris, ttl}. As of January 2027 X names a STUN server
+        only; it used to be a TURN server with username and password."""
         return await self.post('turnServers', {})
 
     async def get_token_for_service(self, service: str) -> dict:
@@ -996,6 +997,7 @@ class JanusClient:
         self.on_publisher_id = None
         self.on_publishers = None
         self.on_attached = None
+        self.on_trickle = None
         self.on_raw_event = None
 
     def _headers(self) -> dict:
@@ -1212,6 +1214,8 @@ class JanusClient:
     def _handle_event(self, event: dict) -> None:
         if self.on_raw_event:
             self.on_raw_event(event)
+        if event.get('janus') == 'trickle' and self.on_trickle:
+            self.on_trickle(event.get('candidate') or {})
         jsep = event.get('jsep')
         if jsep and self.on_jsep:
             self.on_jsep(jsep, event)
@@ -1324,8 +1328,12 @@ class SpaceVoiceSession:
         RTCConfiguration (aiortc does not accept `iceServers=` directly)."""
         proxy = getattr(self._http._owner, '_proxy', None)
         if proxy is not None and not self._direct:
-            from .spaces_audio import relay_peer_connection
-            return relay_peer_connection(aiortc, ice_servers, proxy)
+            from .spaces_audio import (
+                relay_peer_connection, tcp_peer_connection
+            )
+            if ice_servers:
+                return relay_peer_connection(aiortc, ice_servers, proxy)
+            return tcp_peer_connection(aiortc, proxy, self._fail_negotiation)
         if not ice_servers:
             return aiortc.RTCPeerConnection()
         try:
@@ -1429,6 +1437,9 @@ class SpaceVoiceSession:
         self.pc.on('track', self._on_track)
         self.pc.on('iceconnectionstatechange', self._on_ice_state)
         self.pc.on('connectionstatechange', self._on_connection_state)
+        # Only the connection through a proxy takes candidates that arrive
+        # after the SDP; X has not been seen sending any.
+        self.janus.on_trickle = getattr(self.pc, 'add_trickled', None)
         # Janus delivers videoroom events and SDP exclusively through the
         # long poll.  It must be running before join/configure messages.
         self.janus.start_polling()
@@ -1550,9 +1561,12 @@ class SpaceVoiceSession:
         except asyncio.CancelledError:
             return
         except Exception as exc:
-            if self._negotiation_error is None:
-                self._negotiation_error = exc
-                self._negotiation_failed.set()
+            self._fail_negotiation(exc)
+
+    def _fail_negotiation(self, error: Exception) -> None:
+        if self._negotiation_error is None:
+            self._negotiation_error = error
+            self._negotiation_failed.set()
 
     async def _apply_remote_jsep(self, jsep: dict) -> None:
         sdp = jsep.get('sdp')
@@ -2283,26 +2297,19 @@ class Spaces:
             should_auto_join=should_auto_join,
         )
 
-    async def _audio_ice_servers(
+    def _audio_ice_servers(
         self, ice_servers: list[dict] | None, direct: bool
     ) -> list[dict]:
-        if self._client._proxy is None or direct:
-            # Default to DIRECT connection (no TURN). In August 2026 a
-            # publisher with X's TURN server in its ice_servers lost the
-            # audio after ~60s (see docs/spaces.rst).
-            return [] if ice_servers is None else ice_servers
-        # Checked before anything is joined or reconnected.
-        from .spaces_audio import require_relay_policy, turn_server
-        require_relay_policy(SpaceVoiceSession._require_aiortc())
-        if ice_servers is None:
-            turn = await self.proxsee.get_turn_servers()
-            ice_servers = [{
-                'urls': turn.get('uris'),
-                'username': turn.get('username'),
-                'credential': turn.get('password'),
-            }]
-        turn_server(ice_servers)
-        return ice_servers
+        if self._client._proxy is not None and not direct:
+            # Checked before anything is joined or reconnected.
+            aiortc = SpaceVoiceSession._require_aiortc()
+            if ice_servers:
+                from .spaces_audio import require_relay_policy, turn_server
+                require_relay_policy(aiortc)
+                turn_server(ice_servers)
+        # No TURN by default. X gives none any more; when it did, a publisher
+        # with it in its ice_servers lost the audio after ~60s (August 2026).
+        return [] if ice_servers is None else ice_servers
 
     async def speak(
         self,
@@ -2329,12 +2336,15 @@ class Spaces:
         after the host approved your raise-hand request — joining again
         with a fresh session is not needed and may be rejected).
 
-        When the client has a proxy, the audio goes through it by way of X's
-        TURN server, and a :class:`SpaceError` is raised if that is not
-        possible. ``direct=True`` connects without the proxy instead, which
-        shows your real IP address to X.
+        When the client has a proxy, the audio goes through it over TCP, and
+        a :class:`SpaceError` is raised if that is not possible. The proxy
+        has to allow the port X's media server uses (40002 in January 2027);
+        with one limited to port 443, pass ``ice_servers`` with a TURN server
+        of your own that is reached over TCP on that port. ``direct=True``
+        connects without the proxy instead, which shows your real IP address
+        to X.
         """
-        ice_servers = await self._audio_ice_servers(ice_servers, direct)
+        ice_servers = self._audio_ice_servers(ice_servers, direct)
         sp = space if isinstance(space, Space) else await self.get_space(space)
         if session_uuid is None:
             joined = await self.join(sp, **join_kwargs)
@@ -2422,7 +2432,7 @@ class Spaces:
             raise SpaceError('create_space response has no broadcast id')
         if audio_track is None:
             raise SpaceError('host() requires an audio_track')
-        ice_servers = await self._audio_ice_servers(ice_servers, direct)
+        ice_servers = self._audio_ice_servers(ice_servers, direct)
         # The current web client reconnects the host before opening media.
         # Besides fresh Janus credentials this supplies the host's real
         # Chatman session UUID, required by moderation and stream bookkeeping.
@@ -2509,7 +2519,7 @@ class Spaces:
         aiortc). :meth:`stream_audio` listens without WebRTC and without
         joining. See :meth:`speak` for proxies and ``direct``.
         """
-        ice_servers = await self._audio_ice_servers(ice_servers, direct)
+        ice_servers = self._audio_ice_servers(ice_servers, direct)
         sid = space.id if isinstance(space, Space) else _extract_space_id(space)
         attempts = max(1, attempts)
         last_error = None
