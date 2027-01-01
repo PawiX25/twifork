@@ -1244,13 +1244,17 @@ class JanusClient:
     async def close(self) -> None:
         if self._poll_task is not None:
             self._poll_task.cancel()
-            try:
+        try:
+            if self._poll_task is not None:
+                # Raises if an event handler did, and the session on the
+                # gateway has to go even then.
                 await self._poll_task
-            except asyncio.CancelledError:
-                pass
+        except asyncio.CancelledError:
+            pass
+        finally:
             self._poll_task = None
-        await self.detach()
-        await self.destroy()
+            await self.detach()
+            await self.destroy()
 
 
 class SpaceVoiceSession:
