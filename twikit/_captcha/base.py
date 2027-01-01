@@ -114,9 +114,12 @@ class CaptchaSolver:
             data['language_code'] = 'en'
             params['lang'] = 'en'
         if ui_metrics:
+            account = self.client.http.cookies
             data['ui_metrics'] = solve_ui_metrics(
                 await self.client._ui_metrics()
             )
+            # The form belongs to the account whose page it came from.
+            self.client._raise_if_account_changed(account)
         headers = {
             'X-Twitter-Client-Language': 'en-US',
             'User-Agent': self.client._user_agent,

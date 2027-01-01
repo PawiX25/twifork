@@ -474,10 +474,11 @@ class Client:
     ) -> tuple[dict | Any, Response]:
         ':meta private:'
         headers = kwargs.pop('headers', {})
+        # The account this call is for, and the ct0 its headers were built with.
+        account = self.http.cookies
+        csrf_token = self._get_csrf_token()
 
         if not self.client_transaction.is_inited():
-            account = self.http.cookies
-            csrf_token = self._get_csrf_token()
             ct_headers = {
                 'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
                 'Cache-Control': 'no-cache',
@@ -493,16 +494,11 @@ class Client:
                         _TransactionSession(self), ct_headers
                     )
             self._raise_if_account_changed(account)
-            # The headers were built before the wait, and X may have renewed
-            # ct0 in answer to another request since.
-            for key, value in headers.items():
-                if key.lower() == 'x-csrf-token' and value == csrf_token:
-                    headers[key] = self._get_csrf_token()
+            csrf_token = self._renew_csrf_header(headers, csrf_token)
 
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
         headers['X-Client-Transaction-Id'] = tid
 
-        cookies_backup = self.get_cookies().copy()
         response = await self._send(method, url, headers=headers, **kwargs)
         self._response_headers = dict(response.headers)
         self._remove_duplicate_ct0_cookie()
@@ -528,34 +524,28 @@ class Client:
 
             if error_code == 326:
                 # Account unlocking
-                if self.captcha_solver is None:
+                if self.captcha_solver is None or not auto_unlock:
                     raise AccountLocked(
                         'Your account is locked. Visit '
                         f'https://{DOMAIN}/account/access to unlock it.'
                     )
-                if auto_unlock:
-                    await self.unlock()
-                    self._restore_cookies(cookies_backup)
-                    # The retry used to go out without headers, so a freshly
-                    # unlocked account still got 401 - the whole unlock path
-                    # was effectively dead. The id also has to be minted
-                    # again: it encodes a timestamp and X enforces the header
-                    # selectively, so replaying the failed attempt's id is
-                    # exactly the stale-id case that answers 404.
-                    headers['X-Client-Transaction-Id'] = (
-                        self.client_transaction.generate_transaction_id(
-                            method=method, path=urlparse(url).path
-                        )
-                    )
-                    response = await self._send(
-                        method, url, headers=headers, **kwargs
-                    )
-                    self._response_headers = dict(response.headers)
-                    self._remove_duplicate_ct0_cookie()
-                    try:
-                        response_data = response.json()
-                    except json.decoder.JSONDecodeError:
-                        response_data = response.text
+                # Never unlock, or repeat this with, another account.
+                self._raise_if_account_changed(account)
+                await self.unlock()
+                self._raise_if_account_changed(account)
+                # X renews cookies while unlocking; keep them, and sign the
+                # repeated request with what the jar holds now.
+                self._renew_csrf_header(headers, csrf_token)
+                # A whole new request: it needs its own transaction id (that
+                # encodes a timestamp, and X answers a stale one with 404), a
+                # handshake if the keys were reset meanwhile, and the same
+                # errors raised if the account turns out to be still locked.
+                return await self.request(
+                    method, url, auto_unlock=False,
+                    raise_exception=raise_exception,
+                    check_user_state=check_user_state,
+                    headers=headers, **kwargs
+                )
 
         status_code = response.status_code
 
@@ -598,6 +588,20 @@ class Client:
                 'was logged out, while this call was still waiting, so it was '
                 'not carried out. Repeat it if the new account should make it.'
             )
+
+    def _renew_csrf_header(
+        self, headers: dict, csrf_token: str | None
+    ) -> str | None:
+        """
+        Brings headers built before a wait up to date: X may have renewed ct0
+        in answer to another request since. ``csrf_token`` is the ct0 they were
+        built with; a token the caller chose itself is left alone.
+        """
+        current = self._get_csrf_token()
+        for key, value in headers.items():
+            if key.lower() == 'x-csrf-token' and value == csrf_token:
+                headers[key] = current
+        return current
 
     async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
         ':meta private:'
@@ -1064,7 +1068,16 @@ class Client:
         if self.captcha_solver is None:
             raise ValueError('Captcha solver is not provided.')
 
-        response, html = await self.captcha_solver.get_unlock_html()
+        # A solver shared by several clients points at the last one made with
+        # it, and would fetch and submit that one's page.
+        solver = self.captcha_solver
+        if getattr(solver, 'client', None) is not self:
+            solver = copy.copy(solver)
+            solver.client = self
+        account = self.http.cookies
+
+        response, html = await solver.get_unlock_html()
+        self._raise_if_account_changed(account)
         if await self._raise_if_unlock_unavailable(response):
             return
 
@@ -1090,30 +1103,32 @@ class Client:
                 # where the flow really is (seen live: "Account unlocked"
                 # with Continue to X a moment later).
                 reread = True
-                response, html = await self.captcha_solver.get_unlock_html()
+                response, html = await solver.get_unlock_html()
+                self._raise_if_account_changed(account)
                 if await self._raise_if_unlock_unavailable(response):
                     return
                 continue
             if presses == 3 or not has_button:
                 break
             presses += 1
-            response, html = await self.captcha_solver.confirm_unlock(
+            response, html = await solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
                 ui_metrics=True,
                 nsi=html.nsi,
             )
+            self._raise_if_account_changed(account)
             if await self._raise_if_unlock_unavailable(response):
                 return
 
-        cookies_backup = self.get_cookies().copy()
-        max_unlock_attempts = self.captcha_solver.max_attempts
+        max_unlock_attempts = solver.max_attempts
         attempt = 0
         while attempt < max_unlock_attempts:
             attempt += 1
 
             if html.authenticity_token is None:
-                response, html = await self.captcha_solver.get_unlock_html()
+                response, html = await solver.get_unlock_html()
+                self._raise_if_account_changed(account)
                 if await self._raise_if_unlock_unavailable(response):
                     return
 
@@ -1127,25 +1142,26 @@ class Client:
                     'no_challenge'
                 )
 
-            result = self.captcha_solver.solve_funcaptcha(html.blob)
+            result = solver.solve_funcaptcha(html.blob)
             if result['errorId'] == 1:
                 continue
 
-            self._restore_cookies(cookies_backup)
-            response, html = await self.captcha_solver.confirm_unlock(
+            response, html = await solver.confirm_unlock(
                 html.authenticity_token,
                 html.assignment_token,
                 result['solution']['token'],
                 nsi=html.nsi,
             )
+            self._raise_if_account_changed(account)
 
             if html.finish_button:
-                response, html = await self.captcha_solver.confirm_unlock(
+                response, html = await solver.confirm_unlock(
                     html.authenticity_token,
                     html.assignment_token,
                     ui_metrics=True,
                     nsi=html.nsi,
                 )
+                self._raise_if_account_changed(account)
             # `next_request` is only ever populated by httpx's own redirect
             # machinery, and the Response synthesised for the curl_cffi
             # transport never goes through it - so with impersonate= set this
@@ -1302,12 +1318,6 @@ class Client:
                     )
         for domain in COOKIE_DOMAINS:
             self.http.cookies.set(name, value, domain=domain)
-
-    def _restore_cookies(self, cookies: dict) -> None:
-        ''':meta private:'''
-        self.http.cookies.clear()
-        for key, value in dict(cookies).items():
-            self._set_cookie(key, value)
 
     def set_cookies(
         self, cookies: dict | list, clear_cookies: bool = False
