@@ -328,6 +328,8 @@ class GuestClient:
             for key in list(headers):
                 if key.lower() == 'x-guest-token':
                     headers[key] = self._guest_token
+            # The keys may have been reset while the token was fetched.
+            await self._ensure_transaction()
             headers['X-Client-Transaction-Id'] = (
                 self.client_transaction.generate_transaction_id(
                     method=method, path=urlparse(url).path
