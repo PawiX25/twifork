@@ -34,7 +34,12 @@ setup(
         # Spaces API (metadata, create/end, HLS listening, chat history)
         # works without these. websockets can use a proxy since 15.0, and
         # needs python-socks for a SOCKS one.
-        'spaces': ['aiortc', 'websockets>=15.0', 'python-socks[asyncio]'],
+        'spaces': [
+            'aiortc', 'websockets>=15.0', 'python-socks[asyncio]',
+            # Python 3.10 gets aiortc 1.15 at most, whose DTLS handshake never
+            # completes with cryptography 51 (it does with 50).
+            'cryptography<51; python_version < "3.11"',
+        ],
     },
     # The floor is 3.10, not 3.8: `anext()` is a 3.10 builtin and the header
     # merges use the 3.9 dict `|` operator. Declaring 3.8 let pip install on
