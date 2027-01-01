@@ -3336,7 +3336,7 @@ class Client:
                             tweet_object = tweet_from_data(self, other)
                             if tweet_object is None:
                                 continue
-                            tweet_object.replies = replies
+                            tweet_object.replies = Result(replies)
                             # These leave through a second door, so they need
                             # the same two things the tweet below gets: the
                             # module's ids, and the pinned check that stops a
@@ -3363,7 +3363,7 @@ class Client:
             tweet = tweet_from_data(self, item)
             if tweet is None:
                 continue
-            tweet.replies = replies
+            tweet.replies = None if replies is None else Result(replies)
             tweet.conversation_ids = conversation_ids
             if replies and all(
                 r.user is not None and tweet.user is not None
