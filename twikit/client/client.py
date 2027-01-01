@@ -287,6 +287,27 @@ def _module_replies(client: Client, items: list, user_id: str) -> list[Tweet]:
     return own
 
 
+def _page_errors(
+    response: dict, key: str, *, allow_cursor: bool = False
+) -> list | None:
+    """
+    The errors of a page that came without the list `key`, or None.
+
+    An error next to a usable list is about a detail of it and does not
+    count. `allow_cursor` is for pages that can have nothing under `key` and
+    still carry the cursor to the next one.
+    """
+    if not isinstance(response, dict):
+        return None
+    data = response.get('data')
+    if isinstance(first_dict(data, key), list):
+        return None
+    entries = first_dict(data, 'entries')
+    if allow_cursor and isinstance(entries, list) and last_cursor(entries):
+        return None
+    return fatal_errors({'errors': response.get('errors')})
+
+
 class Client:
     """
     A client for interacting with the Twitter API.
@@ -1747,7 +1768,12 @@ class Client:
         ...
         """
         response, _ = await self.gql.search_timeline(query, 'People', count, cursor)
-        items = first_dict(response, 'entries', [])
+        errors = _page_errors(response, 'entries')
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to search users.')
+            )
+        items = first_dict(response, 'entries') or []
         next_cursor = last_cursor(items)
 
         results = []
@@ -2514,7 +2540,12 @@ class Client:
         self, tweet_id: str, cursor: str
     ) -> Result[Tweet]:
         response, _ = await self.gql.tweet_detail(tweet_id, cursor)
-        entries = first_dict(response, 'entries', [])
+        errors = _page_errors(response, 'entries')
+        if errors:
+            raise TweetNotAvailable(
+                errors[0].get('message', 'The tweet is not available.')
+            )
+        entries = first_dict(response, 'entries') or []
 
         results = []
         for entry in entries:
@@ -2551,7 +2582,12 @@ class Client:
         self, tweet_id: str, cursor: str
     ) -> Result[Tweet]:
         response, _ = await self.gql.tweet_detail(tweet_id, cursor)
-        items = first_dict(response, 'moduleItems', [])
+        errors = _page_errors(response, 'moduleItems')
+        if errors:
+            raise TweetNotAvailable(
+                errors[0].get('message', 'The tweet is not available.')
+            )
+        items = first_dict(response, 'moduleItems') or []
         results = []
         for item in items:
             if 'tweet' not in item['entryId']:
@@ -5902,12 +5938,20 @@ class Client:
         >>> more_lists = await lists.next()  # Retrieve more lists
         """
         response, _ = await self.gql.search_timeline(query, 'Lists', count, cursor)
-        entries = first_dict(response, 'entries', [])
+        errors = _page_errors(
+            response, 'entries' if cursor is None else 'moduleItems',
+            allow_cursor=cursor is not None
+        )
+        if errors:
+            raise TwitterException(
+                errors[0].get('message', 'Failed to search lists.')
+            )
+        entries = first_dict(response, 'entries') or []
 
         if cursor is None:
             items = (entries[0].get('content', {}).get('items') or []) if entries else []
         else:
-            items = first_dict(response, 'moduleItems', [])
+            items = first_dict(response, 'moduleItems') or []
 
         lists = []
         for item in items:
