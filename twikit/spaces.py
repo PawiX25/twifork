@@ -1630,7 +1630,11 @@ class SpaceChat:
     async def connect(self) -> 'SpaceChat':
         """Resolve chat access via proxsee and (if websockets is available
         and the Space is live) open the live WebSocket. Replays are
-        read-only: history works, the WS is not offered."""
+        read-only: history works, the WS is not offered. Calling it again
+        replaces the WebSocket with a new one."""
+        # An earlier socket stayed open here with nothing pointing at it.
+        await self.close()
+        self._ws_error = None
         # The web client uses accessChat (NOT accessChatPublic) — public
         # access comes back read_only and cannot send messages.
         data = await self._proxsee.access_chat(self.chat_token)
@@ -1671,18 +1675,20 @@ class SpaceChat:
                 }))
             except ImportError as exc:
                 self._ws_error = exc  # history-only mode
-            except Exception as exc:
+            except BaseException as exc:
+                ws, self._ws = self._ws, None
+                if ws is not None:
+                    try:
+                        await ws.close()
+                    except Exception:
+                        pass
+                if not isinstance(exc, Exception):
+                    raise
                 # Replays and temporarily unavailable live-chat gateways
                 # can still use HTTP history. Preserve the actual WebSocket
                 # failure so listen()/send() do not misreport a missing
                 # optional dependency.
                 self._ws_error = exc
-                if self._ws is not None:
-                    try:
-                        await self._ws.close()
-                    except Exception:
-                        pass
-                    self._ws = None
         return self
 
     def _require_live_websocket(self, action: str) -> None:
