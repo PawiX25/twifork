@@ -254,7 +254,8 @@ class GuestClient:
             status_code=r.status_code,
             headers=resp_headers,
             content=r.content,
-            request=Request(method, url),
+            # The URL after redirects, as in an httpx response.
+            request=Request(method, r.url or url),
         )
 
     async def _ensure_transaction(self) -> None:
