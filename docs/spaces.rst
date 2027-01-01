@@ -236,6 +236,15 @@ Audio and proxies:
   ``transport=tcp``.
 * **Pass** ``direct=True`` to connect without the proxy. That was the
   behaviour before 2.5.3 and shows your real IP address to X.
+* ``stream_audio(space)`` listens over HLS through the proxy, without WebRTC,
+  without extra packages and without joining the Space::
+
+      with open('space.aac', 'wb') as f:
+          async for segment in client.spaces.stream_audio(space):
+              f.write(segment)
+
+  ffmpeg or a player given ``stream_url()`` connects by itself and does not
+  use the client's proxy.
 * Only the client's own ``proxy`` counts. A proxy taken from environment
   variables such as ``HTTPS_PROXY`` carries the HTTP requests but not the
   audio.

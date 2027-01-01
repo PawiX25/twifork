@@ -6,6 +6,9 @@ which show the machine's address to X. With a proxy, the audio is instead
 relayed by a TURN server over TCP, and that one connection is opened through
 the proxy: with CONNECT for http(s):// proxies, as a SOCKS5 stream for
 socks5:// ones. No other ICE candidate is gathered, so there is no other path.
+
+The module also reads the HLS stream of a Space through the client's HTTP
+session, for listening without WebRTC.
 """
 
 from __future__ import annotations
@@ -16,11 +19,15 @@ import functools
 import re
 import socket
 import struct
-from typing import NamedTuple
+from typing import TYPE_CHECKING, AsyncIterator, NamedTuple
 
 import httpx
+import m3u8
 
 from .spaces import SpaceError
+
+if TYPE_CHECKING:
+    from .spaces import _Http
 
 DIRECT_HINT = (
     'Pass direct=True to connect without the proxy; that shows your real IP '
@@ -328,3 +335,46 @@ async def _copy(
     finally:
         # Ends the copy in the other direction as well.
         writer.close()
+
+
+async def hls_segments(http: _Http, url: str) -> AsyncIterator[bytes]:
+    """Yield the media segments of an HLS stream, following a live one."""
+    async def fetch(url: str) -> httpx.Response:
+        client = await http._get_client()
+        response = await client.get(url, follow_redirects=True)
+        if response.status_code >= 400:
+            error = SpaceError(f'{url} returned HTTP {response.status_code}')
+            error.status_code = response.status_code
+            raise error
+        return response
+
+    async def load(url: str) -> m3u8.M3U8:
+        response = await fetch(url)
+        return m3u8.loads(response.text, uri=str(response.url))
+
+    playlist = await load(url)
+    if playlist.is_variant:
+        url = playlist.playlists[0].absolute_uri
+        playlist = await load(url)
+
+    next_sequence = 0
+    init_section = None
+    while True:
+        fresh = False
+        first = playlist.media_sequence or 0
+        for sequence, segment in enumerate(playlist.segments, first):
+            if sequence < next_sequence:
+                continue
+            fresh = True
+            next_sequence = sequence + 1
+            section = segment.init_section
+            if section is not None and section.absolute_uri != init_section:
+                init_section = section.absolute_uri
+                yield (await fetch(init_section)).content
+            yield (await fetch(segment.absolute_uri)).content
+        if playlist.is_endlist:
+            return
+        # The pace RFC 8216 section 6.3.4 asks for.
+        pause = playlist.target_duration or 2
+        await asyncio.sleep(pause if fresh else pause / 2)
+        playlist = await load(url)

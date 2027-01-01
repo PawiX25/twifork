@@ -1982,6 +1982,27 @@ class Spaces:
         stream = await self.get_stream(space.media_key)
         return stream.hls_url
 
+    async def stream_audio(
+        self, space: Space | str
+    ) -> AsyncIterator[bytes]:
+        """
+        Listen to a live or replay Space over HLS, through the client's proxy
+        if it has one. Yields the media segments as X serves them; written to
+        a file one after another they play in ffmpeg. No extra packages and
+        no WebRTC are needed, and the Space is not joined.
+
+        A player given :meth:`stream_url` fetches the audio itself and does
+        not know about the client's proxy.
+        """
+        from .spaces_audio import hls_segments
+        if not isinstance(space, Space):
+            space = await self.get_space(space)
+        url = await self.stream_url(space)
+        if not url:
+            raise SpaceError(f'no HLS stream for {space}')
+        async for segment in hls_segments(self._http, url):
+            yield segment
+
     # -- create / end ------------------------------------------------------
 
     async def create_space(
@@ -2485,8 +2506,8 @@ class Spaces:
     ) -> SpaceVoiceSession:
         """
         Join as listener and open a WebRTC receive session (requires
-        aiortc). Simpler listening can be done with HLS: see `stream_url()`
-        + ffmpeg. See :meth:`speak` for proxies and ``direct``.
+        aiortc). :meth:`stream_audio` listens without WebRTC and without
+        joining. See :meth:`speak` for proxies and ``direct``.
         """
         ice_servers = await self._audio_ice_servers(ice_servers, direct)
         sid = space.id if isinstance(space, Space) else _extract_space_id(space)
