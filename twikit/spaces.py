@@ -1280,6 +1280,7 @@ class SpaceVoiceSession:
         on_audio_track=None,
     ):
         self._http = http or _Http()
+        self._owns_http = http is None
         self.periscope_user_id = periscope_user_id
         self.room_id = room_id
         self.janus = JanusClient(
@@ -1560,10 +1561,14 @@ class SpaceVoiceSession:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._jsep_tasks.clear()
-        if self.pc is not None:
-            await self.pc.close()
-            self.pc = None
-        await self.janus.close()
+        try:
+            if self.pc is not None:
+                await self.pc.close()
+                self.pc = None
+            await self.janus.close()
+        finally:
+            if self._owns_http:
+                await self._http.aclose()
 
 
 # ---------------------------------------------------------------------------
