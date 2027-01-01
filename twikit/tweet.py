@@ -509,6 +509,27 @@ class Tweet:
         """
         return await self._client.retweet(self.id)
 
+    def _original_id(self) -> str:
+        """
+        The id of the retweeted tweet, or of this one if it is not a retweet.
+
+        A retweet has an id of its own that some endpoints do not resolve.
+        Measured: undoing a retweet with it answers 200 and removes nothing,
+        its retweeters and favoriters come back empty, and a bookmark is
+        refused. Likes, replies, quotes and votes do reach the original.
+        """
+        wrapper = self._legacy.get('retweeted_status_result')
+        if wrapper is None:
+            return self.id
+        source = wrapper.get('result') if isinstance(wrapper, dict) else None
+        if isinstance(source, dict) and 'tweet' in source:
+            source = source['tweet']
+        if (not isinstance(source, dict)
+                or source.get('__typename') in ('TweetTombstone', 'TweetUnavailable')
+                or not source.get('rest_id')):
+            raise TweetNotAvailable('The original tweet is unavailable.')
+        return source['rest_id']
+
     async def delete_retweet(self) -> Response:
         """
         Deletes the retweet. Works on the original tweet and on the retweet
@@ -528,19 +549,7 @@ class Tweet:
         --------
         Client.delete_retweet
         """
-        # X undoes a retweet by the id of the original. Measured: given the
-        # id of the retweet itself it answers 200 and removes nothing.
-        wrapper = self._legacy.get('retweeted_status_result')
-        if wrapper is not None:
-            source = wrapper.get('result') if isinstance(wrapper, dict) else None
-            if isinstance(source, dict) and 'tweet' in source:
-                source = source['tweet']
-            if (not isinstance(source, dict)
-                    or source.get('__typename') in ('TweetTombstone', 'TweetUnavailable')
-                    or not source.get('rest_id')):
-                raise TweetNotAvailable('The original tweet is unavailable.')
-            return await self._client.delete_retweet(source['rest_id'])
-        return await self._client.delete_retweet(self.id)
+        return await self._client.delete_retweet(self._original_id())
 
     async def bookmark(self) -> Response:
         """
@@ -555,7 +564,7 @@ class Tweet:
         --------
         Client.bookmark_tweet
         """
-        return await self._client.bookmark_tweet(self.id)
+        return await self._client.bookmark_tweet(self._original_id())
 
     async def delete_bookmark(self) -> Response:
         """
@@ -672,7 +681,7 @@ class Tweet:
         >>> print(more_retweeters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
-        return await self._client.get_retweeters(self.id, count, cursor)
+        return await self._client.get_retweeters(self._original_id(), count, cursor)
 
     async def get_favoriters(
         self, count: int = 40, cursor: str | None = None
@@ -702,7 +711,7 @@ class Tweet:
         >>> print(more_favoriters)
         [<User id="...">, <User id="...">, ..., <User id="...">]
         """
-        return await self._client.get_favoriters(self.id, count, cursor)
+        return await self._client.get_favoriters(self._original_id(), count, cursor)
 
     async def get_similar_tweets(self) -> list[Tweet]:
         """
