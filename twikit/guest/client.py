@@ -30,6 +30,7 @@ from ..errors import (
     UserNotFound,
     UserUnavailable
 )
+from ..geo import Place
 from ..utils import (
     Result,
     fatal_errors,
@@ -639,6 +640,22 @@ class GuestClient:
         if tweet is None:
             raise TweetNotAvailable('The tweet is not available.')
         return tweet
+
+    async def get_place(self, id: str) -> Place:
+        """
+        Fetches a place by ID, e.g. to complete the one a tweet carries.
+
+        Parameters
+        ----------
+        id : :class:`str`
+            The ID of the place.
+
+        Returns
+        -------
+        :class:`.Place`
+        """
+        response, _ = await self.v11.get_place(id)
+        return Place(self, response)
 
     async def get_user_highlights_tweets(
         self,
