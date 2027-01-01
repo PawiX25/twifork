@@ -3283,7 +3283,7 @@ class Client:
         # than among the entries, so iterating the entries alone silently drops
         # it. It belongs at the top, the way the profile shows it, and only on
         # the first page - otherwise every page would repeat it.
-        pinned_ids = set()
+        pinned_ids = {}
         if tweet_type == 'Tweets' and cursor is None:
             for instruction in instructions:
                 if instruction.get('type') != 'TimelinePinEntry':
@@ -3291,7 +3291,7 @@ class Client:
                 pinned = instruction.get('entry', {}).get('content', {})
                 pinned_tweet = tweet_from_data(self, pinned.get('itemContent', {}))
                 if pinned_tweet is not None:
-                    pinned_ids.add(pinned_tweet.id)
+                    pinned_ids[pinned_tweet.id] = len(results)
                     results.append(pinned_tweet)
 
         for item in items:
@@ -3378,10 +3378,17 @@ class Client:
                 tweet.thread = [tweet, *replies]
             if tweet.id in pinned_ids:
                 # X usually keeps the pinned tweet out of the entries, but not
-                # when it heads a conversation module - then it arrives twice
-                # and the injected copy above already covered it. (It can still
-                # come back at its chronological place on a later page, which
-                # is X repeating itself across cursors, not a duplicate here.)
+                # when it heads a conversation module - then it arrives twice.
+                # The copy injected above keeps its place at the top and only
+                # takes over what the module adds to it. (It can still come
+                # back at its chronological place on a later page, which is X
+                # repeating itself across cursors, not a duplicate here.)
+                pin = results[pinned_ids[tweet.id]]
+                if tweet.conversation_ids is not None:
+                    pin.conversation_ids = tweet.conversation_ids
+                if tweet.replies or pin.replies is None:
+                    pin.replies = tweet.replies
+                    pin.thread = [pin, *tweet.replies] if tweet.thread else None
                 continue
             results.append(tweet)
 
