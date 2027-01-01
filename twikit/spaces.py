@@ -677,14 +677,28 @@ class ChatmanApi:
         self._proxsee = proxsee or ProxseeApi(client)
         self._guest_service_token: str | None = None
         self._chat_access_token: str | None = None
+        # Chat access token of each Space, and the Space of each session, so
+        # that a call about one Space does not go out with the token of the
+        # one entered last.
+        self._room_tokens: dict[str, str] = {}
+        self._session_rooms: dict[str, str] = {}
         self._initialized = False
 
-    async def initialize(self, chat_access_token: str | None = None) -> None:
+    async def initialize(
+        self,
+        chat_access_token: str | None = None,
+        broadcast_id: str | None = None,
+    ) -> None:
+        """
+        Get the guest-service token once and set the chat access token.
+
+        With ``broadcast_id`` the chat token is used for that Space only;
+        without it, for every call from now on.
+        """
         if self._initialized:
             # The guest-service authorization is account-scoped, but the
             # chat access token changes when entering/reconnecting a Space.
-            if chat_access_token is not None:
-                self._chat_access_token = chat_access_token
+            self._set_chat_token(chat_access_token, broadcast_id)
             return
         resp = await self._proxsee.get_token_for_service('guest')
         token = resp.get('authorization_token')
@@ -693,9 +707,19 @@ class ChatmanApi:
                 f'authorizeToken returned no token: {resp}'
             )
         self._guest_service_token = token
-        if chat_access_token is not None:
-            self._chat_access_token = chat_access_token
+        self._set_chat_token(chat_access_token, broadcast_id)
         self._initialized = True
+
+    def _set_chat_token(
+        self, token: str | None, broadcast_id: str | None
+    ) -> None:
+        if token is None:
+            return
+        self._chat_access_token = token
+        if broadcast_id:
+            self._room_tokens[broadcast_id] = token
+        else:
+            self._room_tokens.clear()
 
     async def _post(self, endpoint: str, payload: dict) -> dict:
         if not self._initialized:
@@ -703,12 +727,23 @@ class ChatmanApi:
                 'ChatmanApi not initialized; call initialize() first'
             )
         self._proxsee._check_account()
-        body = {**payload, 'chat_token': self._chat_access_token}
-        return await self._http.post(
+        room = (
+            payload.get('broadcast_id')
+            or self._session_rooms.get(payload.get('session_uuid'))
+        )
+        chat_token = self._room_tokens.get(room) or self._chat_access_token
+        resp = await self._http.post(
             f'{CHATMAN_HOST}/api/v1/{endpoint}',
-            json_data=body,
+            json_data={**payload, 'chat_token': chat_token},
             headers={'Authorization': self._guest_service_token},
         )
+        if room and isinstance(resp, dict):
+            # join, request/submit and call/status tell the sessions of a
+            # Space; approve, negotiate and publish then name only those.
+            for session in (resp, *(resp.get('guest_sessions') or [])):
+                if session.get('session_uuid'):
+                    self._session_rooms[session['session_uuid']] = room
+        return resp
 
     # -- session -----------------------------------------------------------
 
@@ -1913,7 +1948,9 @@ class Spaces:
             # client's `adminInvite` right after publishBroadcast). Without
             # this the host shows up muted and listeners hear nothing.
             try:
-                await self.chatman.initialize(resp.get('access_token'))
+                await self.chatman.initialize(
+                    resp.get('access_token'), broadcast_id
+                )
                 await self.chatman.admin_invite(
                     broadcast_id, [str(broadcast.get('twitter_id') or '')]
                 )
@@ -2002,7 +2039,7 @@ class Spaces:
             chat_token = exchanged.get('access_token') or chat_token
         except SpaceError:
             pass
-        await self.chatman.initialize(chat_token)
+        await self.chatman.initialize(chat_token, space_id)
         return space_id
 
     async def join(
@@ -2060,9 +2097,12 @@ class Spaces:
         after the host approved your raise-hand request — joining again
         with a fresh session is not needed and may be rejected).
         """
+        sp = space if isinstance(space, Space) else await self.get_space(space)
         if session_uuid is None:
-            joined = await self.join(space, **join_kwargs)
+            joined = await self.join(sp, **join_kwargs)
             session_uuid = joined.get('session_uuid')
+        elif sp.id:
+            self.chatman._session_rooms[session_uuid] = sp.id
         if not session_uuid:
             raise SpaceError(f'no session_uuid for speak() on {space}')
         neg = await self.chatman.negotiate_stream(session_uuid)
@@ -2079,7 +2119,6 @@ class Spaces:
             # when direct connectivity is unavailable.
             ice_servers = []
 
-        sp = isinstance(space, Space) and space or await self.get_space(space)
         session = SpaceVoiceSession(
             janus_url=webrtc_gw_url,
             vid_man_token=janus_jwt,
@@ -2161,8 +2200,11 @@ class Spaces:
         session_uuid = host_details.get('session_uuid') or ''
         if session_uuid:
             self._host_sessions[broadcast_id] = session_uuid
+            self.chatman._session_rooms[session_uuid] = broadcast_id
         # None leaves a chat token chatman already holds in place.
-        await self.chatman.initialize(host_details.get('access_token') or None)
+        await self.chatman.initialize(
+            host_details.get('access_token') or None, broadcast_id
+        )
 
         session = SpaceVoiceSession(
             janus_url=host_details.get('webrtc_gw_url') or '',
@@ -2429,6 +2471,7 @@ class Spaces:
         resolve and initialize chatman itself."""
         if space_id is not None:
             await self._ensure_chatman(space_id)
+            self.chatman._session_rooms[session_uuid] = space_id
         await self.chatman.approve_request(session_uuid)
 
     async def reject(
@@ -2438,6 +2481,7 @@ class Spaces:
         resolve and initialize chatman itself."""
         if space_id is not None:
             await self._ensure_chatman(space_id)
+            self.chatman._session_rooms[session_uuid] = space_id
         await self.chatman.reject_request(session_uuid)
 
     async def request_to_speak(self, space: Space | str) -> str:
