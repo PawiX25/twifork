@@ -885,6 +885,12 @@ class Poll:
 
         self.selected_choice: str | None = _binding('selected_choice')
 
+    def _choice_number(self, label: str) -> str | None:
+        for entry in self.choices:
+            if entry.get('label') == label:
+                return entry['number']
+        return None
+
     async def vote(self, selected_choice: str) -> Poll:
         """
         Vote on the poll with the specified selected choice.
@@ -901,14 +907,8 @@ class Poll:
         # X wants the ordinal ("1", "2", ...), not the label - passing the
         # label through verbatim, as the signature promised, always came back
         # as CardModelProviderException. Accept either and translate.
-        choice = str(selected_choice)
-        for entry in self.choices:
-            if entry.get('label') == selected_choice:
-                choice = entry['number']
-                break
-
         return await self._client.vote(
-            choice,
+            self._choice_number(selected_choice) or str(selected_choice),
             self.id,
             self.tweet_id,
             self.name

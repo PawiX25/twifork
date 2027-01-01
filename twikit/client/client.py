@@ -2138,7 +2138,10 @@ class Client:
         Parameters
         ----------
         selected_choice : :class:`str`
-            The label of the selected choice for the vote.
+            The number of the choice ('1', '2', ...), or its label. X only
+            accepts the number, so for a label the tweet is fetched first to
+            look it up. A label that reads like a number ('1' to '4') is
+            taken for the number; :func:`.Poll.vote` tells them apart.
         card_uri : :class:`str`
             The URI of the poll card.
         tweet_id : :class:`str`
@@ -2149,8 +2152,22 @@ class Client:
         -------
         :class:`Poll`
             The Poll object representing the updated poll after voting.
+
+        Raises
+        ------
+        :exc:`ValueError` : If the poll has no such choice.
         """
-        response, _ = await self.v11.vote(selected_choice, card_uri, tweet_id, card_name)
+        choice = str(selected_choice)
+        if choice not in ('1', '2', '3', '4'):
+            account = self.http.cookies
+            poll = (await self.get_tweet_by_id(tweet_id)).poll
+            self._raise_if_account_changed(account)
+            choice = poll and poll._choice_number(selected_choice)
+            if not choice:
+                raise ValueError(
+                    f'The poll has no choice {selected_choice!r}.'
+                )
+        response, _ = await self.v11.vote(choice, card_uri, tweet_id, card_name)
         card_data = {
             'rest_id': response['card']['url'],
             'legacy': response['card']
