@@ -1253,6 +1253,10 @@ class JanusClient:
             self._poll_task.cancel()
         try:
             if self._poll_task is not None:
+                # On Python 3.10 a connection that opens at this moment
+                # swallows the cancellation, and the poll went on for good.
+                while not (await asyncio.wait({self._poll_task}, timeout=1))[0]:
+                    self._poll_task.cancel()
                 # Raises if an event handler did, and the session on the
                 # gateway has to go even then.
                 await self._poll_task

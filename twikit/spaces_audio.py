@@ -462,6 +462,10 @@ class _TcpStream:
             reader, writer = await _open_through_proxy(
                 self._proxy, *self.address
             )
+            if self._link.closing:
+                # Before Python 3.12 wait_for() can lose a cancellation.
+                writer.transport.abort()
+                raise ConnectionError('the session was closed')
         except ConnectionError as error:
             self.error = str(error)
             self._link.lost(self)
