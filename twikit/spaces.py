@@ -23,6 +23,7 @@ session as the rest of twifork.
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import random
 import re
@@ -2553,6 +2554,7 @@ class Spaces:
         ended Space (``replay=1``), paged by ``cursor`` — no chat token
         needed, works for ended spaces too.
         """
+        account = self._client.http.cookies
         if not isinstance(space, Space):
             space = await self.get_space(space)
         space_id = space.id
@@ -2566,6 +2568,11 @@ class Spaces:
             params['cursor'] = cursor
         if replay:
             params['replay'] = 1
+        if not self._client.client_transaction.is_inited():
+            # The header below needs the handshake, which any ordinary
+            # request does first. With a Space object there was none yet.
+            await self.get_space(space_id)
+        self._client._raise_if_account_changed(account)
         headers = dict(self._client._base_headers)
         # /live-chat demands the same client-transaction header as the rest
         # of the API (401 without it) plus the CSRF token.
@@ -2575,7 +2582,10 @@ class Spaces:
             )
         )
         headers['X-Csrf-Token'] = self._client._get_csrf_token() or ''
-        async with self._client.http.stream(
+        # A copy that keeps the cookie jar, see Client._send(): an answer
+        # arriving after a change of account belongs to the previous one.
+        http = copy.copy(self._client.http)
+        async with http.stream(
             'GET',
             'https://x.com/live-chat',
             params=params,
