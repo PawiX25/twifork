@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from . import errors
+
 if TYPE_CHECKING:
     from httpx import Response
 
@@ -168,6 +170,8 @@ class Message:
         ------
         ValueError
             If the message has no attachment.
+        TwitterException
+            If the final download response is unsuccessful.
 
         Examples
         --------
@@ -186,6 +190,15 @@ class Message:
         response = await self._client._send(
             'GET', url, headers=headers, follow_redirects=True
         )
+        status = response.status_code
+        if not response.is_success:
+            # The error page used to be handed over as the media.
+            error = {
+                400: errors.BadRequest, 401: errors.Unauthorized,
+                403: errors.Forbidden, 404: errors.NotFound,
+                408: errors.RequestTimeout, 429: errors.TooManyRequests,
+            }.get(status, errors.ServerError if response.is_server_error else errors.TwitterException)
+            raise error(f'Attachment unavailable ({status})', headers=response.headers)
         return response.content
 
     @property
