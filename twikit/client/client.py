@@ -499,7 +499,11 @@ class Client:
         headers['X-Client-Transaction-Id'] = tid
 
         response = await self._send(method, url, headers=headers, **kwargs)
-        self._response_headers = dict(response.headers)
+        # Only the lookup in _get_user_state() passes check_user_state=False.
+        # The caller never asked for it, so rate_limit_remaining must not
+        # describe it.
+        if check_user_state:
+            self._response_headers = dict(response.headers)
         self._remove_duplicate_ct0_cookie()
 
         try:
@@ -565,7 +569,9 @@ class Client:
                 # `_get_user_state()` itself — otherwise a 429 on the nested
                 # user_state GET would re-enter this branch, call
                 # `_get_user_state()` again, and loop until RecursionError.
-                if check_user_state and await self._get_user_state() == 'suspended':
+                # The state of another account says nothing about this one.
+                if (check_user_state and self.http.cookies is account
+                        and await self._get_user_state() == 'suspended'):
                     raise AccountSuspended(message, headers=response.headers)
                 raise TooManyRequests(message, headers=response.headers)
             elif 500 <= status_code < 600:
@@ -6629,14 +6635,8 @@ class Client:
         # a transport error (httpx or curl_cffi), a 5xx, a body that is not
         # the JSON we expect - must not replace the 429 the caller actually
         # got, so all of them read as 'normal'.
-        # The lookup goes through request() as well, which records its own
-        # response headers; keep the ones from the 429 that sent us here so
-        # rate_limit_reset/remaining describe the endpoint that was limited.
-        response_headers = self._response_headers
         try:
             response, _ = await self.v11.user_state(check_user_state=False)
             return response['userState']
         except Exception:
             return 'normal'
-        finally:
-            self._response_headers = response_headers
