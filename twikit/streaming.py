@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING, AsyncGenerator, NamedTuple
 
+from httpx import TransportError
+
 if TYPE_CHECKING:
     from .client.client import Client
 
@@ -47,8 +49,9 @@ class StreamingSession:
         """
         Reconnects the session.
         """
-        stream = self._client._stream(self.topics, self._account)
-        config_event = await anext(stream)
+        stream, config_event = await self._client._open_stream(
+            self.topics, self._account
+        )
         self.id = config_event[1].config.session_id
         self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
         self._stream = stream
@@ -115,16 +118,40 @@ class StreamingSession:
 
     async def __aiter__(self) -> AsyncGenerator[tuple[str, Payload]]:
         renewer = self._renewer = asyncio.create_task(self._renew_subscriptions())
+        loop = asyncio.get_running_loop()
+        connected_at = loop.time()
+        delay = 0
         try:
             while True:
-                async for event in self._stream:
-                    if self._closed:
-                        break
-                    yield event
+                try:
+                    async for event in self._stream:
+                        if self._closed:
+                            break
+                        yield event
+                except TransportError:
+                    # Only a clean end of the stream used to be reconnected;
+                    # a dropped connection ended the iteration.
+                    if not self.auto_reconnect and not self._closed:
+                        raise
                 if not self.auto_reconnect or self._closed:
                     await self._stream.aclose()
                     break
-                yield await self.reconnect()
+                # At once after a connection that held, then 1, 2, 4... up to
+                # 60 seconds apart for as long as they keep failing.
+                if loop.time() - connected_at > 60:
+                    delay = 0
+                event = None
+                while event is None:
+                    await asyncio.sleep(delay)
+                    if self._closed:
+                        return
+                    delay = min(delay * 2 or 1, 60)
+                    try:
+                        event = await self.reconnect()
+                    except TransportError:
+                        pass
+                connected_at = loop.time()
+                yield event
         finally:
             renewer.cancel()
 
@@ -135,7 +162,8 @@ class StreamingSession:
         Note
         ----
         Called while another task is waiting on the stream, the connection
-        is released when the next line arrives, not immediately.
+        is released when the next line arrives, not immediately. Called while
+        it waits to reconnect, no new connection is opened.
 
         Examples
         --------

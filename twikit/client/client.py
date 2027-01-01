@@ -17,8 +17,8 @@ from urllib.parse import urlparse
 import filetype
 import pyotp
 from httpx import (
-    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, Request, Response,
-    Timeout, TooManyRedirects
+    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, RemoteProtocolError,
+    Request, Response, Timeout, TooManyRedirects
 )
 from httpx._utils import URLPattern
 
@@ -6645,6 +6645,17 @@ class Client:
                 payload = _payload_from_data(data['payload'])
                 yield data.get('topic'), payload
 
+    async def _open_stream(
+        self, topics: set[str], account: Cookies
+    ) -> tuple[AsyncGenerator[tuple[str, Payload]], tuple[str, Payload]]:
+        stream = self._stream(topics, account)
+        config_event = await anext(stream, None)
+        if config_event is None:
+            # A StopAsyncIteration would turn into a RuntimeError in the
+            # generator that iterates the session.
+            raise RemoteProtocolError('The stream ended before it started.')
+        return stream, config_event
+
     async def get_streaming_session(
         self, topics: set[str], auto_reconnect: bool = True
     ) -> StreamingSession:
@@ -6666,7 +6677,9 @@ class Client:
             The set of topics to stream.
             Topics can be generated using :class:`.Topic`.
         auto_reconnect : :class:`bool`, default=True
-            Whether to automatically reconnect when disconnected.
+            Whether to automatically reconnect when disconnected. Events sent
+            in the meantime are lost. A refusal from X (401, 429, ...) is
+            raised, not retried.
 
         Returns
         -------
@@ -6725,8 +6738,8 @@ class Client:
         .Payload
         .Topic
         """
-        stream = self._stream(topics, self.http.cookies)
-        config = (await anext(stream))[1].config
+        stream, config_event = await self._open_stream(topics, self.http.cookies)
+        config = config_event[1].config
         session = StreamingSession(self, config.session_id, stream, topics, auto_reconnect)
         session.subscription_ttl_millis = config.subscription_ttl_millis
         return session
