@@ -1494,7 +1494,11 @@ class SpaceVoiceSession:
     async def wait_for_publisher_id(self, timeout: float = 15.0) -> int:
         if self.publisher_id is not None:
             return self.publisher_id
-        return await asyncio.wait_for(self._publisher_future, timeout=timeout)
+        # Shielded: a caller that gives up early cancelled the future, and
+        # with it everyone else waiting for the id, connect() included.
+        return await asyncio.wait_for(
+            asyncio.shield(self._publisher_future), timeout=timeout
+        )
 
     def _on_publishers(self, publishers: list):
         self._streams = publishers
