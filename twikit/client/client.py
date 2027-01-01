@@ -52,7 +52,7 @@ from ..errors import (
 from ..geo import Place, _places_from_response
 from ..group import Group, GroupMessage
 from ..list import List
-from ..message import Conversation, Message
+from ..message import Conversation, Message, _partner_id
 from ..notification import Notification
 from ..spaces import Spaces
 from ..streaming import Payload, StreamingSession, _payload_from_data
@@ -4896,8 +4896,9 @@ class Client:
         .upload_media
         .delete_dm
         """
+        my_id = await self.user_id()
         response = await self._send_dm(
-            f'{user_id}-{await self.user_id()}', text, media_id, reply_to
+            f'{user_id}-{my_id}', text, media_id, reply_to
         )
 
         message_data = first_dict(response, 'message_data')
@@ -4905,18 +4906,13 @@ class Client:
             raise TwitterException(
                 'X accepted the request but returned no message.'
             )
-        users = list(response['users'].values())
-        # The sender used to be read off dictionary order, which X does not
-        # guarantee - a flipped pair made message.reply() answer yourself.
-        sender_id = message_data.get('sender_id') or users[0]['id_str']
-        recipient_id = message_data.get('recipient_id') or (
-            users[1]['id_str'] if len(users) == 2 else users[0]['id_str']
-        )
+        # Not read off the order of `users`, which X does not guarantee - a
+        # flipped pair made message.reply() answer yourself.
         return Message(
             self,
             message_data,
-            sender_id,
-            recipient_id
+            message_data.get('sender_id') or my_id,
+            message_data.get('recipient_id') or str(user_id)
         )
 
     async def add_reaction_to_message(
@@ -5060,9 +5056,8 @@ class Client:
         ...
         ...
         """
-        response = await self._get_dm_history(
-            f'{user_id}-{await self.user_id()}', max_id
-        )
+        my_id = await self.user_id()
+        response = await self._get_dm_history(f'{user_id}-{my_id}', max_id)
 
         if 'entries' not in response['conversation_timeline']:
             return Result([])
@@ -5079,7 +5074,10 @@ class Client:
                 self,
                 message_info,
                 message_info['sender_id'],
-                message_info.get('recipient_id')
+                # Without one, it is whichever of the two did not send it.
+                message_info.get('recipient_id') or {
+                    str(user_id): my_id, my_id: str(user_id)
+                }.get(str(message_info['sender_id']))
             )
             # X keeps the reactions beside message_data, not inside it.
             message.reactions = (
@@ -5092,9 +5090,17 @@ class Client:
 
         return Result(
             messages,
-            partial(self.get_dm_history, user_id, messages[-1].id),
+            partial(self._next_dm_history, user_id, my_id, messages[-1].id),
             messages[-1].id
         )
+
+    async def _next_dm_history(
+        self, user_id: str, my_id: str, max_id: str
+    ) -> Result[Message]:
+        # After a change of the account this read on in another conversation,
+        # the one the new account has with `user_id`.
+        partner_id = await _partner_id(self, user_id, my_id)
+        return await self.get_dm_history(partner_id, max_id)
 
     async def get_dm_inbox(
         self, cursor: str | None = None
@@ -5320,11 +5326,10 @@ class Client:
             raise TwitterException(
                 'X accepted the request but returned no message.'
             )
-        users = list(response['users'].values())
         return GroupMessage(
             self,
             message_data,
-            message_data.get('sender_id') or users[0]['id_str'],
+            message_data.get('sender_id') or await self.user_id(),
             group_id
         )
 
