@@ -243,6 +243,50 @@ def _conversation_author_id(item: dict) -> str | None:
     return user.get('rest_id')
 
 
+def _module_replies(client: Client, items: list, user_id: str) -> list[Tweet]:
+    """
+    The user's tweets out of a conversation on the Replies tab, each with the
+    tweets it answers in `reply_to` and the answers to it in `replies`.
+
+    The order of the entries does not say what answers what: two of them can
+    be replies to the same tweet. `in_reply_to` does. An entry without it is
+    read as a reply to the one before, the usual layout of this tab being
+    [what was replied to, the user's reply].
+    """
+    tweets = {}
+    parents = {}
+    own = []
+    previous = None
+    for item in items:
+        tweet = tweet_from_data(client, item)
+        if tweet is None:
+            previous = None
+            continue
+        tweets[tweet.id] = tweet
+        parents[tweet.id] = tweet.in_reply_to or previous
+        previous = tweet.id
+        if _conversation_author_id(item) == user_id:
+            own.append(tweet)
+
+    for tweet in own:
+        chain = [tweet]
+        parent = tweets.get(parents[tweet.id])
+        while parent is not None and parent not in chain:
+            chain.insert(0, parent)
+            parent = tweets.get(parents[parent.id])
+        # X can leave out a part of the chain, but the tweet the conversation
+        # started with is above every other one.
+        root = tweets.get(tweet._legacy.get('conversation_id_str'))
+        if root is not None and root not in chain:
+            chain.insert(0, root)
+        tweet.reply_to = chain[:-1]
+        tweet.replies = Result([
+            t for t in tweets.values()
+            if parents[t.id] == tweet.id and t is not tweet
+        ])
+    return own
+
+
 class Client:
     """
     A client for interacting with the Twitter API.
@@ -3312,43 +3356,15 @@ class Client:
                     # first entry hands back somebody else's tweet - the
                     # opposite of what the tab is for. Emit the user's own
                     # entries and keep the rest as context.
-                    own = [
-                        t for t in tweets
-                        if _conversation_author_id(t) == user_id
-                    ]
-                    context = [
-                        t for t in tweets
-                        if _conversation_author_id(t) != user_id
-                    ]
-                    if own:
-                        replies = []
-                        for other in context:
-                            tweet_object = tweet_from_data(self, other)
-                            if tweet_object is None:
-                                continue
-                            replies.append(tweet_object)
-                        # Taking own[-1] threw away every earlier reply the
-                        # author made in the same conversation - a self-thread
-                        # under someone else's post lost all but its last
-                        # tweet, silently. Emit them all.
-                        extra_own = own[:-1]
-                        for other in extra_own:
-                            tweet_object = tweet_from_data(self, other)
-                            if tweet_object is None:
-                                continue
-                            tweet_object.replies = Result(replies)
-                            # These leave through a second door, so they need
-                            # the same two things the tweet below gets: the
-                            # module's ids, and the pinned check that stops a
-                            # tweet already injected at the top coming back.
-                            tweet_object.conversation_ids = conversation_ids
-                            if tweet_object.id in pinned_ids:
-                                continue
-                            results.append(tweet_object)
-                        item = own[-1]
-                    else:
-                        replies = None
-                        item = tweets[0]
+                    if any(
+                        _conversation_author_id(t) == user_id for t in tweets
+                    ):
+                        for tweet in _module_replies(self, tweets, user_id):
+                            tweet.conversation_ids = conversation_ids
+                            results.append(tweet)
+                        continue
+                    replies = None
+                    item = tweets[0]
                 else:
                     replies = []
                     for reply in tweets[1:]:
