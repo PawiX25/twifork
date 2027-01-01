@@ -2211,6 +2211,8 @@ class Client:
                 'mentioned': 'ByInvitation'
             }[conversation_control]
 
+        # Rich text selects CreateNoteTweet even for a short post.
+        is_note_tweet = is_note_tweet or richtext_options is not None
         response, _ = await self.gql.create_tweet(
             is_note_tweet, text, media_entities, poll_uri,
             reply_to, attachment_url, community_id, share_with_followers,
