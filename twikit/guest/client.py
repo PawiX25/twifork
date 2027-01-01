@@ -37,6 +37,7 @@ from ..utils import (
     find_entry_by_type,
     first_dict,
     httpx_transport_to_url,
+    limited,
     subobject
 )
 from ..x_client_transaction import ClientTransaction
@@ -675,10 +676,16 @@ class GuestClient:
             elif entryId.startswith('cursor-bottom'):
                 next_cursor = entry['content']['value']
 
+        # X treats `count` as a hint; hand the surplus back through next(),
+        # as Client does.
+        results, overflow = limited(results, count)
+
         return Result(
             results,
             partial(self.get_user_highlights_tweets, user_id, count, next_cursor) if next_cursor else None,
             next_cursor,
             partial(self.get_user_highlights_tweets, user_id, count, previous_cursor) if previous_cursor else None,
-            previous_cursor
+            previous_cursor,
+            overflow=overflow,
+            page_size=count
         )
