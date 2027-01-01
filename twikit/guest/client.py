@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import warnings
 from functools import partial
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from httpx import AsyncClient, AsyncHTTPTransport, Request, Response
+from httpx import AsyncClient, AsyncHTTPTransport, Cookies, Request, Response
 from httpx._utils import URLPattern
 
 from ..client.gql import GQLClient
@@ -59,12 +60,20 @@ def tweet_from_data(client: GuestClient, data: dict) -> Tweet:
 
 
 class _TransactionSession:
-    """Session for the transaction handshake, routed through _send."""
+    """
+    Session for the transaction handshake, routed through _send.
+
+    It works on a copy of the cookies, so nothing the page sets reaches the
+    client and nothing has to be put back afterwards.
+    """
     def __init__(self, client: GuestClient) -> None:
         self._client = client
+        self._cookies = Cookies(client.http.cookies)
 
     async def request(self, method: str = 'GET', url: str = '', **kwargs):
-        return await self._client._send(method, url, **kwargs)
+        return await self._client._send(
+            method, url, jar=self._cookies, **kwargs
+        )
 
 
 def _is_bad_guest_token(response: Response) -> bool:
@@ -147,7 +156,21 @@ class GuestClient:
         # differently; without this every call died with InvalidSession.
         self.client_transaction = ClientTransaction(logged_out=True)
 
-    async def _send(self, method: str, url: str, **kwargs) -> Response:
+        # Cookies given as a dict carry no domain, and httpx sends those to
+        # every host. A jar that names its domains is left as it is.
+        for cookie in list(self.http.cookies.jar):
+            if cookie.domain in ('', DOMAIN):
+                self.http.cookies.jar.clear(
+                    cookie.domain, cookie.path, cookie.name
+                )
+                for domain in COOKIE_DOMAINS:
+                    self.http.cookies.set(
+                        cookie.name, cookie.value, domain=domain
+                    )
+
+    async def _send(
+        self, method: str, url: str, jar: Cookies | None = None, **kwargs
+    ) -> Response:
         """
         Raw request, matching :meth:`Client._send`.
 
@@ -158,8 +181,14 @@ class GuestClient:
 
         :meta private:
         """
+        if jar is None:
+            jar = self.http.cookies
         if self._curl_session is None:
-            return await self.http.request(method, url, **kwargs)
+            # httpx stores response cookies in the client that sent the
+            # request, so send from a view of it that keeps this jar.
+            http = copy.copy(self.http)
+            http._cookies = jar
+            return await http.request(method, url, **kwargs)
         forwarded = {
             key: kwargs[key] for key in (
                 'headers', 'params', 'data', 'json', 'timeout'
@@ -208,6 +237,20 @@ class GuestClient:
                 cookies[cookie.name] = cookie.value
         return cookies
 
+    async def _ensure_transaction(self) -> None:
+        if self.client_transaction.is_inited():
+            return
+        ct_headers = {
+            'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
+            'Cache-Control': 'no-cache',
+            'Referer': f'https://{DOMAIN}',
+            'User-Agent': self._user_agent
+        }
+        # Through _send, so impersonate= covers the handshake as well.
+        await self.client_transaction.init(
+            _TransactionSession(self), ct_headers
+        )
+
     async def request(
         self,
         method: str,
@@ -218,30 +261,7 @@ class GuestClient:
         ':meta private:'
         headers = kwargs.pop('headers', {})
 
-        if not self.client_transaction.is_inited():
-            # dict(jar) raises CookieConflict on duplicate names across
-            # domains; walk the jar like Client.get_cookies does.
-            cookies_backup = {
-                c.name: c.value for c in self.http.cookies.jar
-            }
-            ct_headers = {
-                'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
-                'Cache-Control': 'no-cache',
-                'Referer': f'https://{DOMAIN}',
-                'User-Agent': self._user_agent
-            }
-            # Through _send, so impersonate= covers the handshake as well.
-            await self.client_transaction.init(
-                _TransactionSession(self), ct_headers
-            )
-            # Assigning a bare dict strips every domain, and httpx sends a
-            # domain-less cookie to *every* host - the guest token would ride
-            # along to abs.twimg.com and anywhere else contacted afterwards.
-            self.http.cookies.clear()
-            for key, value in cookies_backup.items():
-                for domain in COOKIE_DOMAINS:
-                    self.http.cookies.set(key, value, domain=domain)
-
+        await self._ensure_transaction()
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
         headers['X-Client-Transaction-Id'] = tid
 
