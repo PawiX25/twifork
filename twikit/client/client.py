@@ -73,6 +73,7 @@ from ..utils import (
     find_entry_by_type,
     first_dict,
     last_cursor,
+    curl_proxy,
     httpx_transport_to_url,
     subobject
 )
@@ -381,7 +382,7 @@ class Client:
                 if 'timeout' in kwargs else {}
             )
             self._curl_session = AsyncSession(
-                proxy=proxy, impersonate=impersonate, **options
+                proxy=curl_proxy(proxy), impersonate=impersonate, **options
             )
         self.captcha_solver = captcha_solver
         if captcha_solver is not None:
@@ -738,7 +739,7 @@ class Client:
         if self._curl_session is not None:
             # With impersonate= the requests go out here, and kept using the
             # proxy the client was created with.
-            self._curl_session.proxies = {'all': url} if url else {}
+            self._curl_session.proxies = {'all': curl_proxy(url)} if url else {}
 
     def _get_csrf_token(self) -> str:
         """

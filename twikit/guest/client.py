@@ -33,6 +33,7 @@ from ..errors import (
 from ..geo import Place
 from ..utils import (
     Result,
+    curl_proxy,
     fatal_errors,
     find_dict,
     find_entry_by_type,
@@ -236,7 +237,9 @@ class GuestClient:
         self._curl_session = None
         if impersonate is not None:
             from curl_cffi.requests import AsyncSession
-            self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
+            self._curl_session = AsyncSession(
+                proxy=curl_proxy(proxy), impersonate=impersonate
+            )
             if 'timeout' in kwargs:
                 self._curl_session.timeout = _curl_timeout(kwargs['timeout'])
 
@@ -434,7 +437,7 @@ class GuestClient:
         if self._curl_session is not None:
             # With impersonate= the requests go out here, and kept using the
             # proxy the client was created with.
-            self._curl_session.proxies = {'all': url} if url else {}
+            self._curl_session.proxies = {'all': curl_proxy(url)} if url else {}
 
     @property
     def _base_headers(self) -> dict[str, str]:

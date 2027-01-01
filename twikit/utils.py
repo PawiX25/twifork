@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from httpx import AsyncHTTPTransport
 from typing import TYPE_CHECKING, Any, Awaitable, Generic, Iterator, Literal, TypedDict, TypeVar
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from .client.client import Client
@@ -182,13 +183,28 @@ def find_dict(obj: list | dict, key: str | int, find_one: bool = False) -> list[
     return results
 
 
+def curl_proxy(proxy: str | None) -> str | None:
+    """
+    The proxy as curl has to get it. With socks5:// curl looks host names up
+    itself, outside the proxy; httpx leaves that to the proxy.
+    """
+    if isinstance(proxy, str) and proxy.lower().startswith('socks5://'):
+        return 'socks5h' + proxy[6:]
+    return proxy
+
+
 def httpx_transport_to_url(transport: AsyncHTTPTransport) -> str:
     url = transport._pool._proxy_url
     scheme = url.scheme.decode()
     host = url.host.decode()
     port = url.port
     auth = None
-    if transport._pool._proxy_headers:
+    # The pool of a SOCKS proxy keeps the credentials as a pair instead.
+    if getattr(transport._pool, '_proxy_auth', None):
+        auth = ':'.join(
+            quote(part.decode(), safe='') for part in transport._pool._proxy_auth
+        )
+    elif getattr(transport._pool, '_proxy_headers', None):
         auth_header = dict(transport._pool._proxy_headers)[b'Proxy-Authorization'].decode()
         auth = base64.b64decode(auth_header.split()[1]).decode()
 
