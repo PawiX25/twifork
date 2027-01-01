@@ -100,6 +100,7 @@ class SpaceState:
     SCHEDULED = 'Scheduled'
     ENDED = 'Ended'
     TIMED_OUT = 'TimedOut'
+    CANCELED = 'Canceled'
 
 
 class SpaceRole:
@@ -1989,33 +1990,52 @@ class Spaces:
         End a Space. The chatman call ends the audiospace; the proxsee call
         tears down the broadcast. `space_id` here is the proxsee broadcast id
         (from create_space) or the X space id.
+
+        Raises :class:`SpaceError` if X refuses and the Space is not over
+        already.
         """
+        self.proxsee._check_account()
         # Chat shutdown is useful, but must never prevent the authoritative
         # proxsee endBroadcast call. Metadata/stream resolution can fail
         # transiently while a newly-created Space is still propagating.
         try:
-            space = await self.get_space(space_id)
-            if space.media_key:
-                stream = await self.get_stream(space.media_key)
-                if stream.chat_token:
-                    await self.chatman.initialize(stream.chat_token)
-                    await self.chatman.end_audio_space(space_id)
+            await self._ensure_chatman(space_id)
+            await self.chatman.end_audio_space(space_id)
         except Exception:
             pass
 
         # A dropped connection here otherwise leaves a real Space Running.
-        # Retry only transport errors; API errors retain the old best-effort
-        # behaviour (an already-ended broadcast commonly rejects repeats).
+        # Retry only transport errors; API errors are checked below.
         for attempt in range(3):
             try:
                 await self.proxsee.end_broadcast(space_id)
                 break
             except SpaceError:
+                # X also refuses this for a Space that is over already (404,
+                # measured after it had ended one by itself). Anything else
+                # used to pass for success with the Space still live.
+                if not await self._is_over(space_id):
+                    raise
                 break
             except Exception:
                 if attempt == 2:
                     raise
                 await asyncio.sleep(1 + attempt)
+
+    async def _is_over(self, space_id: str) -> bool:
+        for attempt in range(3):
+            if attempt:
+                # The state can lag behind the end of the Space.
+                await asyncio.sleep(attempt)
+            try:
+                space = await self.get_space(space_id)
+            except Exception:
+                continue
+            if space.state in (
+                SpaceState.ENDED, SpaceState.TIMED_OUT, SpaceState.CANCELED
+            ):
+                return True
+        return False
 
     async def cancel_scheduled_space(self, broadcast_id: str) -> None:
         await self.proxsee.login()
