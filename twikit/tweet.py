@@ -377,6 +377,9 @@ class Tweet:
                     i.get('key'): i.get('value')
                     for i in card_data
                 }
+            # X also sends the bindings as a plain mapping.
+            if isinstance(card_data, dict):
+                return card_data
 
     @property
     def has_card(self) -> bool:
