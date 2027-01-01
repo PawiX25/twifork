@@ -1344,6 +1344,32 @@ class SpaceVoiceSession:
         with_dummy_publisher: bool = False,
         audio_track=None,
     ) -> None:
+        try:
+            await self._negotiate(
+                ice_servers, as_publisher, create_room, streams,
+                with_dummy_publisher, audio_track,
+            )
+        except asyncio.CancelledError:
+            try:
+                await self.close()
+            except Exception:
+                pass
+            raise
+        except Exception:
+            # speak(), host() and listen() have not returned the session yet,
+            # so nobody else could close the peer connection and the poll.
+            await self.close()
+            raise
+
+    async def _negotiate(
+        self,
+        ice_servers: list[dict],
+        as_publisher: bool,
+        create_room: bool,
+        streams: list | None,
+        with_dummy_publisher: bool,
+        audio_track,
+    ) -> None:
         aiortc = self._require_aiortc()
         self._publisher_future = asyncio.get_running_loop().create_future()
         self.janus.on_publisher_id = lambda pid: self._resolve_publisher(pid)
@@ -1453,22 +1479,21 @@ class SpaceVoiceSession:
         # `connecting`, yielding a track object but never any RTP frames.
         connected = asyncio.create_task(self._connected.wait())
         failed = asyncio.create_task(self._negotiation_failed.wait())
-        done, pending = await asyncio.wait(
-            {connected, failed}, timeout=25,
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
+        try:
+            done, _ = await asyncio.wait(
+                {connected, failed}, timeout=25,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+        finally:
+            connected.cancel()
+            failed.cancel()
         if failed in done and self._negotiation_error is not None:
             error = self._negotiation_error
-            await self.close()
             raise SpaceError(
                 f'WebRTC SDP negotiation failed: {error}'
             ) from error
         if connected not in done:
             role = 'publisher' if as_publisher else 'listener'
-            await self.close()
             raise SpaceError(
                 f'{role} WebRTC/DTLS negotiation timed out'
             )
@@ -1479,7 +1504,6 @@ class SpaceVoiceSession:
             # frame, right after the connection comes up.
             await asyncio.sleep(1)
             if getattr(audio_track, 'readyState', 'live') == 'ended':
-                await self.close()
                 raise SpaceError(
                     'the audio track stopped right after connecting: aiortc '
                     'could not encode it. Yield s16 mono or stereo '
@@ -2206,18 +2230,23 @@ class Spaces:
             create_room=False,
             audio_track=audio_track,
         )
-        # Host/speaker bookkeeping that the web client performs right after
-        # the SDP offer: unmute the speaker (X starts hosts auto-muted —
-        # without this the backend treats the publisher as muted) and
-        # announce the published stream (audiospace/stream/publish).
         try:
-            await self.chatman.unmute_speaker(session_uuid, sp.id or '')
-        except SpaceError:
-            pass
-        try:
-            await self.chatman.publish_stream(session_uuid)
-        except SpaceError:
-            pass
+            # Host/speaker bookkeeping that the web client performs right after
+            # the SDP offer: unmute the speaker (X starts hosts auto-muted —
+            # without this the backend treats the publisher as muted) and
+            # announce the published stream (audiospace/stream/publish).
+            try:
+                await self.chatman.unmute_speaker(session_uuid, sp.id or '')
+            except SpaceError:
+                pass
+            try:
+                await self.chatman.publish_stream(session_uuid)
+            except SpaceError:
+                pass
+        except BaseException:
+            # The caller does not have the session yet.
+            await session.close()
+            raise
         return session
 
     async def host(
@@ -2287,36 +2316,41 @@ class Spaces:
             create_room=True,
             audio_track=audio_track,
         )
-        # The SFU must know the room's active publisher: re-publish with
-        # the new session's publisher id (the create_space() registration
-        # belonged to the temporary session).
-        if session.publisher_id:
+        try:
+            # The SFU must know the room's active publisher: re-publish with
+            # the new session's publisher id (the create_space() registration
+            # belonged to the temporary session).
+            if session.publisher_id:
+                try:
+                    payload = {
+                        'broadcast_id': broadcast_id,
+                        'status': host_broadcast.get('title') or '',
+                        'topics': [],
+                        'conversation_controls': 0,
+                        'mentioned_twitter_user_ids': [],
+                        'janus_publisher_id': session.publisher_id,
+                        'janus_room_id': broadcast_id,
+                        'webrtc_handle_id': session.janus.handler_id,
+                        'webrtc_session_id': session.janus.session_id,
+                        **(publish_extra or {}),
+                    }
+                    await self.proxsee.publish_broadcast(payload)
+                except SpaceError:
+                    pass
+            # Host bookkeeping right after the SDP offer (web client does the
+            # same): unmute (hosts start auto-muted) + stream/publish.
             try:
-                payload = {
-                    'broadcast_id': broadcast_id,
-                    'status': host_broadcast.get('title') or '',
-                    'topics': [],
-                    'conversation_controls': 0,
-                    'mentioned_twitter_user_ids': [],
-                    'janus_publisher_id': session.publisher_id,
-                    'janus_room_id': broadcast_id,
-                    'webrtc_handle_id': session.janus.handler_id,
-                    'webrtc_session_id': session.janus.session_id,
-                    **(publish_extra or {}),
-                }
-                await self.proxsee.publish_broadcast(payload)
+                await self.chatman.unmute_speaker(session_uuid, broadcast_id)
             except SpaceError:
                 pass
-        # Host bookkeeping right after the SDP offer (web client does the
-        # same): unmute (hosts start auto-muted) + stream/publish.
-        try:
-            await self.chatman.unmute_speaker(session_uuid, broadcast_id)
-        except SpaceError:
-            pass
-        try:
-            await self.chatman.publish_stream(session_uuid)
-        except SpaceError:
-            pass
+            try:
+                await self.chatman.publish_stream(session_uuid)
+            except SpaceError:
+                pass
+        except BaseException:
+            # The caller does not have the session yet.
+            await session.close()
+            raise
         return session
 
     async def listen(
