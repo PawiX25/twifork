@@ -37,6 +37,8 @@ try:
 except ImportError:  # pragma: no cover
     httpx = None
 
+from .errors import ClientTransactionError
+
 if TYPE_CHECKING:
     from .client.client import Client
 
@@ -438,14 +440,32 @@ class ProxseeApi:
         self._token: str | None = None
         self._user: dict | None = None
         self._user_type: str | None = None
+        # Cookie jar of the account the session above belongs to. Another
+        # account gets a jar of its own, so this also tells them apart.
+        self._account = None
+
+    def _check_account(self) -> None:
+        """
+        Stop a Spaces object kept across a change of account or a logout: it
+        holds the session of the previous account and went on acting as it.
+        """
+        if (self._account is not None
+                and self._client.http.cookies is not self._account):
+            raise ClientTransactionError(
+                'This Spaces object belongs to the account the client had '
+                'before. Take client.spaces again to act as the current one.'
+            )
 
     # -- auth --------------------------------------------------------------
 
     async def login(self, create_user: bool = False) -> None:
         """Exchange an AuthenticatePeriscope JWT for a proxsee session."""
+        self._check_account()
         if self._token:
             return
+        account = self._client.http.cookies
         data, _ = await self._client.gql.authenticate_periscope()
+        self._client._raise_if_account_changed(account)
         data = data.get('data') or {}
         # The web client returns the JWT directly under the snake_case field.
         token = data.get('authenticate_periscope')
@@ -476,6 +496,8 @@ class ProxseeApi:
             raise ProxseeAuthError(
                 f'loginTwitterToken returned no cookie: {resp}'
             )
+        self._client._raise_if_account_changed(account)
+        self._account = account
         self._token = cookie
         self._user_type = resp.get('type')
         self._user = resp.get('user') or {}
@@ -615,6 +637,7 @@ class ProxseeApi:
             'since': since,
             'quick_get': quick_get,
         }
+        self._check_account()
         return await self._http.post(
             f'{endpoint}/chatapi/v1/history', json_data=payload
         )
@@ -679,6 +702,7 @@ class ChatmanApi:
             raise SpaceError(
                 'ChatmanApi not initialized; call initialize() first'
             )
+        self._proxsee._check_account()
         body = {**payload, 'chat_token': self._chat_access_token}
         return await self._http.post(
             f'{CHATMAN_HOST}/api/v1/{endpoint}',
@@ -1633,6 +1657,7 @@ class SpaceChat:
                 'non-participant)'
             )
         self._require_live_websocket('sending chat')
+        self._proxsee._check_account()
         # Shape used by the web client chatman (Periscope chat protocol):
         # an outer {payload, kind: 1 Chat} frame whose payload is
         # {kind: 1, room, lang: 'en', body, sender, timestamp}.
@@ -2207,6 +2232,7 @@ class Spaces:
         attempts = max(1, attempts)
         last_error = None
         for attempt in range(attempts):
+            self.proxsee._check_account()
             session = None
             try:
                 joined = await self.join(
