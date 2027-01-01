@@ -5,6 +5,7 @@ import copy
 import json
 import warnings
 from functools import partial
+from http.cookiejar import CookieJar
 from typing import Any, Literal
 from urllib.parse import urlparse
 
@@ -74,6 +75,44 @@ class _TransactionSession:
         return await self._client._send(
             method, url, jar=self._cookies, **kwargs
         )
+
+
+def _take_curl_cookies(
+    jar: Cookies, sent: CookieJar, received: CookieJar, url: str
+) -> None:
+    """
+    Bring ``jar`` in line with the cookies curl holds after a request it
+    started with ``sent``: what X set is stored, what X deleted is dropped.
+    """
+    host = urlparse(url).hostname
+
+    def key(cookie):
+        return (
+            cookie.domain.lstrip('.') or host, cookie.domain_specified,
+            cookie.path, cookie.name
+        )
+
+    left = {key(cookie): cookie for cookie in sent}
+    changed = []
+    for cookie in received:
+        old = left.get(key(cookie))
+        # curl_cffi strips the quotes around a value.
+        if (
+            old is not None
+            and (old.value or '').strip('"') == cookie.value
+            and old.expires == cookie.expires
+        ):
+            del left[key(cookie)]
+        else:
+            changed.append(cookie)
+    for cookie in left.values():
+        try:
+            jar.jar.clear(cookie.domain, cookie.path, cookie.name)
+        except KeyError:
+            # Another response dropped it in the meantime.
+            pass
+    for cookie in changed:
+        jar.jar.set_cookie(cookie)
 
 
 def _is_bad_guest_token(response: Response) -> bool:
@@ -196,18 +235,15 @@ class GuestClient:
         }
         # httpx does not follow redirects unless asked, curl_cffi does.
         forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
-        # The httpx jar stays the only one: send what belongs to this host,
-        # take back what the response changed, and leave curl's jar empty.
-        sent = self._cookies_for(url)
+        # The httpx jar stays the only one: curl gets a copy of it, domains and
+        # paths included, so that it picks what belongs to each URL - after a
+        # redirect too - and what it ends up with is taken back.
+        sent = Cookies(jar).jar
+        sent.clear_expired_cookies()
         r = await self._curl_session.request(
             method, url, cookies=sent, **forwarded
         )
-        for cookie in r.cookies.jar:
-            if sent.get(cookie.name) == cookie.value:
-                continue
-            self.http.cookies.set(
-                cookie.name, cookie.value, domain=cookie.domain or ''
-            )
+        _take_curl_cookies(jar, sent, r.cookies.jar, url)
         self._curl_session.cookies.clear()
         # curl_cffi already decompressed the body.
         resp_headers = {
@@ -220,22 +256,6 @@ class GuestClient:
             content=r.content,
             request=Request(method, url),
         )
-
-    def _cookies_for(self, url: str) -> dict:
-        """Cookies from the jar that belong to this URL's host."""
-        host = urlparse(url).hostname or ''
-        cookies = {}
-        for cookie in self.http.cookies.jar:
-            domain = cookie.domain or ''
-            if not domain:
-                cookies[cookie.name] = cookie.value
-            elif domain.startswith('.'):
-                base = domain[1:]
-                if host == base or host.endswith('.' + base):
-                    cookies[cookie.name] = cookie.value
-            elif host == domain:
-                cookies[cookie.name] = cookie.value
-        return cookies
 
     async def _ensure_transaction(self) -> None:
         if self.client_transaction.is_inited():
