@@ -3,7 +3,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
-import io
 import json
 import os
 import secrets
@@ -1909,6 +1908,28 @@ class Client:
                 wait_for_completion = False
 
         total_bytes = len(binary)
+        account = self.http.cookies
+        delegate = self._act_as
+
+        def raise_if_changed():
+            # X ties the media to whoever sent INIT, so every later part has
+            # to come from the same account, acting as the same one.
+            self._raise_if_account_changed(account)
+            if self._act_as != delegate:
+                raise ClientTransactionError(
+                    'The delegated account was changed during the upload, so '
+                    'it was not finished. Repeat it if the new one should '
+                    'make it.'
+                )
+
+        async def append(segment_index, chunk):
+            # A task starts later than it is created.
+            raise_if_changed()
+            # Bytes, not a stream: repeated after an unlock, a stream that was
+            # read already went out as an empty part.
+            await self.v11.upload_media_append(
+                is_long_video, media_id, segment_index, chunk
+            )
 
         # ============ INIT =============
         response, _ = await self.v11.upload_media_init(
@@ -1916,35 +1937,31 @@ class Client:
         )
         media_id = response['media_id']
         # =========== APPEND ============
-        segment_index = 0
-        bytes_sent = 0
         MAX_SEGMENT_SIZE = 8 * 1024 * 1024  # The maximum segment size is 8 MB
-        append_tasks = []
-        chunk_streams: list[io.BytesIO] = []
-
-        while bytes_sent < total_bytes:
-            chunk = binary[bytes_sent:bytes_sent + MAX_SEGMENT_SIZE]
-            chunk_stream = io.BytesIO(chunk)
-            coro = self.v11.upload_media_append(is_long_video, media_id, segment_index, chunk_stream)
-            append_tasks.append(asyncio.create_task(coro))
-            chunk_streams.append(chunk_stream)
-
-            segment_index += 1
-            bytes_sent += len(chunk)
-
-        append_gather = asyncio.gather(*append_tasks)
-        await append_gather
-
-        # Close chunk streams
-        for chunk_stream in chunk_streams:
-            chunk_stream.close()
+        append_tasks = [
+            asyncio.create_task(
+                append(segment_index, binary[start:start + MAX_SEGMENT_SIZE])
+            )
+            for segment_index, start in enumerate(
+                range(0, total_bytes, MAX_SEGMENT_SIZE)
+            )
+        ]
+        try:
+            await asyncio.gather(*append_tasks)
+        finally:
+            # After a failed part the others went on sending for nothing.
+            for task in append_tasks:
+                task.cancel()
+            await asyncio.gather(*append_tasks, return_exceptions=True)
 
         # ========== FINALIZE ===========
+        raise_if_changed()
         await self.v11.upload_media_finelize(is_long_video, media_id)
         # ===============================
 
         if wait_for_completion:
             while True:
+                raise_if_changed()
                 state = await self.check_media_status(media_id, is_long_video)
                 processing_info = state['processing_info']
                 if 'error' in processing_info:
