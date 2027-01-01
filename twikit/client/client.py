@@ -547,9 +547,9 @@ class Client:
         """
         if self.http.cookies is not account:
             raise ClientTransactionError(
-                'The cookies were replaced with another account while this call '
-                'was still waiting, so it was not carried out. Repeat it if '
-                'the new account should make it.'
+                'The cookies were replaced with another account, or the client '
+                'was logged out, while this call was still waiting, so it was '
+                'not carried out. Repeat it if the new account should make it.'
             )
 
     async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
@@ -750,8 +750,7 @@ class Client:
         ...     password='00000000'
         ... )
         """
-        # A new jar, not a cleared one; see set_cookies().
-        self.http.cookies = None
+        self._start_session()
 
         if cookies_file and os.path.exists(cookies_file):
             self.load_cookies(cookies_file)
@@ -963,17 +962,34 @@ class Client:
         :func:`set_cookies` or :func:`load_cookies` gives it a new session.
         A cookie file saved before the call holds the dead session - discard
         it, a client loaded from it gets InvalidSession. If X refuses the
-        logout the exception is raised and the cookies are left alone.
+        logout the exception is raised and the cookies are left alone. An
+        account chosen with :func:`set_delegate_account` is dropped as well.
         """
+        account = self.http.cookies
         response, _ = await self.v11.account_logout()
+        if self.http.cookies is not account:
+            # set_cookies() was faster; the session it set is not the one
+            # that was logged out.
+            return response
         # Left in the jar they looked like a session, got saved by
         # save_cookies() and answered InvalidSession on every later call.
-        self.http.cookies.clear()
-        if self._curl_session is not None:
-            self._curl_session.cookies.clear()
+        self._start_session()
+        self._act_as = None
+        return response
+
+    def _start_session(self, cookies: Cookies | None = None) -> None:
+        """
+        Leaves the current account, with everything that was kept for it.
+
+        The next one gets a cookie jar of its own. Requests of the previous
+        account may still be running, and what X sets in answer to them used
+        to end up among the new account's cookies.
+        """
+        self.http.cookies = cookies
         self._user_id = None
         self.client_transaction.reset()
-        return response
+        # Spaces logs in to its own API and kept acting as the old account.
+        self.spaces = Spaces(self)
 
     async def unlock(self) -> None:
         """
