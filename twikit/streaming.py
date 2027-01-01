@@ -55,6 +55,10 @@ class StreamingSession:
         self.id = config_event[1].config.session_id
         self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
         self._stream = stream
+        if self._closed:
+            # close() ran while this was connecting and could only reach the
+            # stream being replaced.
+            await stream.aclose()
         return config_event
 
     async def _renew_subscriptions(self) -> None:
@@ -150,6 +154,8 @@ class StreamingSession:
                         event = await self.reconnect()
                     except TransportError:
                         pass
+                if self._closed:
+                    break
                 connected_at = loop.time()
                 yield event
         finally:
