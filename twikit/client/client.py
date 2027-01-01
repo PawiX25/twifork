@@ -33,6 +33,7 @@ from ..errors import (
     CouldNotTweet,
     Forbidden,
     InvalidMedia,
+    InvalidSession,
     NotFound,
     RequestTimeout,
     ServerError,
@@ -1297,12 +1298,13 @@ class Client:
         Note
         ----
         This only reports whether X still accepts the session. A locked or
-        suspended account answers False as well.
+        suspended account answers False as well. Other handshake errors are
+        raised, since they say nothing about the cookies.
         """
         try:
             response, _ = await self.v11.settings()
         except (Unauthorized, Forbidden, AccountLocked, AccountSuspended,
-                ClientTransactionError):
+                InvalidSession):
             return False
         except HTTPError:
             raise
