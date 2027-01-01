@@ -28,9 +28,11 @@ import random
 import re
 import string
 import time
+import urllib.request
 import warnings
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, AsyncIterator
+from urllib.parse import quote, urlparse
 
 try:
     import httpx
@@ -1603,6 +1605,67 @@ class SpaceVoiceSession:
 # Chat client (WebSocket)
 # ---------------------------------------------------------------------------
 
+def _websocket_proxy(proxy, ws_url: str, version: str) -> str | None:
+    """
+    The proxy the HTTP calls to the same host use, written the way that
+    ``version`` of `websockets` reads it. ``proxy`` is the one set on the
+    client, if any.
+    """
+    if proxy is None:
+        # httpx then takes it from the environment. `websockets` looks there
+        # too, but not at ALL_PROXY.
+        url = urlparse(ws_url)
+        if urllib.request.proxy_bypass(url.netloc):
+            return None
+        env = urllib.request.getproxies()
+        proxy = (
+            env.get(url.scheme)
+            or env.get('https' if url.scheme == 'wss' else 'http')
+            or env.get('all')
+        )
+        if not proxy:
+            return None
+        if '://' not in proxy:
+            proxy = f'http://{proxy}'
+    release = tuple(int(n) for n in re.findall(r'\d+', version)[:2])
+    if release < (15, 0):
+        raise SpaceError(
+            f'websockets {version} cannot use a proxy; install 15.0 or '
+            'newer: pip install -U twifork[spaces]'
+        )
+    if not isinstance(proxy, httpx.Proxy):
+        proxy = httpx.Proxy(proxy)
+    scheme, host = proxy.url.scheme, proxy.url.netloc.decode()
+    if scheme.startswith('socks'):
+        # httpx leaves resolving the name to the proxy with both spellings,
+        # `websockets` with socks5h only. Its default port is 80, not 1080.
+        scheme = 'socks5h'
+        if proxy.url.port is None:
+            host += ':1080'
+    if proxy.auth is None:
+        return f'{scheme}://{host}'
+    # Always with the colon: `websockets` refuses a user name without a
+    # password.
+    if release >= (17, 2):
+        user, password = (quote(part, safe='') for part in proxy.auth)
+        return f'{scheme}://{user}:{password}@{host}'
+    # Older versions do not decode them, so they have to fit in as they are.
+    url = f'{scheme}://{":".join(proxy.auth)}@{host}'
+    try:
+        parsed = urlparse(url)
+        fits = url.isascii() and (
+            (parsed.username, parsed.password) == proxy.auth
+        )
+    except ValueError:
+        fits = False
+    if not fits:
+        raise SpaceError(
+            f'websockets {version} cannot pass on the characters in this '
+            'proxy user name or password; version 17.2 can'
+        )
+    return url
+
+
 class SpaceChat:
     """
     Chat for a Space. History works over plain HTTP (no extra deps); live
@@ -1653,12 +1716,16 @@ class SpaceChat:
         if self.endpoint and self.access_token:
             try:
                 import websockets  # noqa: F401
+            except ImportError as exc:
+                self._ws_error = exc  # history-only mode
+                return self
+            try:
                 ws_url = (
                     self.endpoint.replace('https://', 'wss://')
                     .replace('http://', 'ws://')
                     + '/chatapi/v1/chatnow'
                 )
-                self._ws = await websockets.connect(ws_url)
+                self._ws = await self._open_websocket(websockets, ws_url)
                 # The chatman protocol sends two control frames on open:
                 # an auth frame (kind 3) and a join frame (kind 2/Control
                 # wrapping a Join body).
@@ -1673,8 +1740,6 @@ class SpaceChat:
                     }),
                     'kind': 2,
                 }))
-            except ImportError as exc:
-                self._ws_error = exc  # history-only mode
             except BaseException as exc:
                 ws, self._ws = self._ws, None
                 if ws is not None:
@@ -1691,6 +1756,24 @@ class SpaceChat:
                 self._ws_error = exc
         return self
 
+    async def _open_websocket(self, websockets, ws_url: str):
+        # It used to go out directly, whatever proxy the client had. Without
+        # a usable proxy it fails; it must not go out directly instead.
+        proxy = _websocket_proxy(
+            getattr(self._proxsee._client, '_proxy', None),
+            ws_url,
+            getattr(websockets, '__version__', ''),
+        )
+        if proxy is None:
+            return await websockets.connect(ws_url)
+        try:
+            return await websockets.connect(ws_url, proxy=proxy)
+        except ImportError as exc:
+            raise SpaceError(
+                'a SOCKS proxy requires the optional `python-socks` package; '
+                'install it with: pip install twifork[spaces]'
+            ) from exc
+
     def _require_live_websocket(self, action: str) -> None:
         if self._ws is not None:
             return
@@ -1700,9 +1783,13 @@ class SpaceChat:
                 'install it with: pip install websockets'
             ) from self._ws_error
         if self._ws_error is not None:
+            reason = str(self._ws_error) or repr(self._ws_error)
+            if self._ws_error.__cause__ is not None:
+                # `websockets` only says that the SOCKS proxy failed.
+                reason += f' ({self._ws_error.__cause__})'
             raise SpaceError(
                 f'{action} is unavailable because the live-chat WebSocket '
-                f'connection failed: {self._ws_error}'
+                f'connection failed: {reason}'
             ) from self._ws_error
         raise SpaceError(
             f'{action} is unavailable because this Space did not offer a '
