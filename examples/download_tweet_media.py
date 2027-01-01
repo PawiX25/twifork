@@ -1,15 +1,14 @@
 import asyncio
 from twikit import Client
 
-AUTH_INFO_1 = '...'
-AUTH_INFO_2 = '...'
-PASSWORD = '...'
+TWEET_ID = '...'
 
 client = Client('en-US')
 
 
 async def main():
-    tweet = await client.get_tweet_by_id('...')
+    client.load_cookies('cookies.json')
+    tweet = await client.get_tweet_by_id(TWEET_ID)
 
     for i, media in enumerate(tweet.media):
         if media.type == 'photo':

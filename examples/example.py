@@ -4,21 +4,21 @@ from twikit import Client
 
 ###########################################
 
-# Enter your account information
-USERNAME = ...
-EMAIL = ...
-PASSWORD = ...
+# Cookies exported from a browser where the account is logged in,
+# e.g. {"auth_token": "...", "ct0": "..."}
+COOKIES_FILE = 'cookies.json'
+
+# The steps marked with ACT follow, send a DM, like, retweet and post from
+# your account, where others can see it. They are skipped unless you set this
+# to True; replace the placeholders first.
+ACT = False
 
 client = Client('en-US')
 
 async def main():
     # Asynchronous client methods are coroutines and
     # must be called using `await`.
-    await client.login(
-        auth_info_1=USERNAME,
-        auth_info_2=EMAIL,
-        password=PASSWORD
-    )
+    client.load_cookies(COOKIES_FILE)
 
     ###########################################
 
@@ -53,10 +53,11 @@ async def main():
         sep='\n'
     )
 
-    # Follow user
-    await user.follow()
-    # Unfollow user
-    await user.unfollow()
+    if ACT:
+        # Follow user
+        await user.follow()
+        # Unfollow user
+        await user.unfollow()
 
     # Get user tweets
     user_tweets = await user.get_tweets('Tweets')
@@ -67,9 +68,10 @@ async def main():
 
     ###########################################
 
-    # Send dm to a user
-    media_id = await client.upload_media('./image.png', 0)
-    await user.send_dm('dm text', media_id)
+    if ACT:
+        # Send dm to a user
+        media_id = await client.upload_media('./image.png')
+        await user.send_dm('dm text', media_id)
 
     # Get dm history
     messages = await user.get_dm_history()
@@ -93,37 +95,39 @@ async def main():
         sep='\n'
     )
 
-    # Favorite tweet
-    await tweet.favorite()
-    # Unfavorite tweet
-    await tweet.unfavorite()
-    # Retweet tweet
-    await tweet.retweet()
-    # Delete retweet
-    await tweet.delete_retweet()
+    if ACT:
+        # Favorite tweet
+        await tweet.favorite()
+        # Unfavorite tweet
+        await tweet.unfavorite()
+        # Retweet tweet
+        await tweet.retweet()
+        # Delete retweet
+        await tweet.delete_retweet()
 
-    # Reply to tweet
-    await tweet.reply('tweet content')
+        # Reply to tweet
+        await tweet.reply('tweet content')
 
     ###########################################
 
-    # Create tweet with media
-    TWEET_TEXT = 'tweet text'
-    MEDIA_IDS = [
-        await client.upload_media('./media1.png', 0),
-        await client.upload_media('./media2.png', 1),
-        await client.upload_media('./media3.png', 2)
-    ]
+    if ACT:
+        # Create tweet with media
+        TWEET_TEXT = 'tweet with media'
+        MEDIA_IDS = [
+            await client.upload_media('./media1.png'),
+            await client.upload_media('./media2.png'),
+            await client.upload_media('./media3.png')
+        ]
 
-    client.create_tweet(TWEET_TEXT, MEDIA_IDS)
+        await client.create_tweet(TWEET_TEXT, MEDIA_IDS)
 
-    # Create tweet with a poll
-    TWEET_TEXT = 'tweet text'
-    POLL_URI = await client.create_poll(
-        ['Option 1', 'Option 2', 'Option 3']
-    )
+        # Create tweet with a poll
+        TWEET_TEXT = 'tweet with a poll'
+        POLL_URI = await client.create_poll(
+            ['Option 1', 'Option 2', 'Option 3'], duration_minutes=60
+        )
 
-    await client.create_tweet(TWEET_TEXT, poll_uri=POLL_URI)
+        await client.create_tweet(TWEET_TEXT, poll_uri=POLL_URI)
 
     ###########################################
 
