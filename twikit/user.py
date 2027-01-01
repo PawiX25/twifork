@@ -177,7 +177,8 @@ class User:
         )
         self.urls: list = (
             subobject(bio_entities, 'url').get('urls')
-            or subobject(subobject(legacy, 'entities'), 'url').get('urls')
+            # X leaves `url` out for an account without a website.
+            or subobject(subobject(legacy, 'entities'), 'url').get('urls', [])
         )
         self.pinned_tweet_ids: list[str] = (
             pinned_items.get('tweet_ids_str')

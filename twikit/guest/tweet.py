@@ -172,11 +172,12 @@ class Tweet:
             entity_set = subobject(
                 subobject(note_tweet_results[0], 'result'), 'entity_set'
             )
-            self.urls: list = entity_set.get('urls')
+            self.urls: list = entity_set.get('urls', [])
             hashtags = entity_set.get('hashtags', [])
         else:
             entities = legacy.get('entities') or {}
-            self.urls: list = entities.get('urls')
+            # X leaves `urls` out of a tweet that has none.
+            self.urls: list = entities.get('urls', [])
             hashtags = entities.get('hashtags', [])
 
         self.hashtags: list[str] = [
