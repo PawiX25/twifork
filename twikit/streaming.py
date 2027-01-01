@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import warnings
 from typing import TYPE_CHECKING, AsyncGenerator, NamedTuple
 
 from httpx import TransportError
@@ -159,8 +160,13 @@ class StreamingSession:
                     delay = min(delay * 2 or 1, 60)
                     try:
                         event = await self.reconnect()
-                    except TransportError:
-                        pass
+                    except TransportError as e:
+                        # Without a word a wrong proxy looks like a quiet
+                        # stream, since the attempts never end.
+                        warnings.warn(
+                            'The stream is disconnected and could not be '
+                            f'reopened ({type(e).__name__}); still trying.'
+                        )
                 if self._closed:
                     break
                 connected_at = loop.time()
