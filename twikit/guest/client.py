@@ -9,7 +9,9 @@ from http.cookiejar import CookieJar
 from typing import Any, Literal
 from urllib.parse import urlparse
 
-from httpx import AsyncClient, AsyncHTTPTransport, Cookies, Request, Response
+from httpx import (
+    AsyncClient, AsyncHTTPTransport, Cookies, Request, Response, Timeout
+)
 from httpx._utils import URLPattern
 
 from ..client.gql import GQLClient
@@ -75,6 +77,20 @@ class _TransactionSession:
         return await self._client._send(
             method, url, jar=self._cookies, **kwargs
         )
+
+
+def _curl_timeout(timeout):
+    """
+    An httpx timeout in the terms of curl_cffi, which silently ignores an
+    :class:`httpx.Timeout` and takes (connect, read) or a limit for the
+    whole request.
+    """
+    if timeout is None or isinstance(timeout, (int, float)):
+        return timeout
+    timeout = Timeout(timeout)
+    if timeout.connect is None or timeout.read is None:
+        return timeout.read
+    return timeout.connect, timeout.read
 
 
 def _take_curl_cookies(
@@ -182,6 +198,8 @@ class GuestClient:
         if impersonate is not None:
             from curl_cffi.requests import AsyncSession
             self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
+            if 'timeout' in kwargs:
+                self._curl_session.timeout = _curl_timeout(kwargs['timeout'])
 
         self._token = TOKEN
         self._user_agent = ('Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
@@ -233,6 +251,8 @@ class GuestClient:
                 'headers', 'params', 'data', 'json', 'timeout'
             ) if key in kwargs
         }
+        if 'timeout' in forwarded:
+            forwarded['timeout'] = _curl_timeout(forwarded['timeout'])
         # httpx does not follow redirects unless asked, curl_cffi does.
         forwarded['allow_redirects'] = kwargs.get('follow_redirects', False)
         # The httpx jar stays the only one: curl gets a copy of it, domains and
