@@ -200,6 +200,7 @@ class Client:
         # kwargs (verify, http2, ...); going through the `proxy` setter here
         # swapped in a bare transport and dropped them.
         self.http = AsyncClient(proxy=proxy, **kwargs)
+        self._proxy = proxy
         self.language = language
         # Optional curl_cffi transport: some X edges reject httpx's TLS fingerprint
         # with a 403 HTML page, so impersonate a browser when requested.
@@ -487,6 +488,11 @@ class Client:
     @proxy.setter
     def proxy(self, url: str) -> None:
         self.http._mounts = {URLPattern('all://'): AsyncHTTPTransport(proxy=url)}
+        self._proxy = url
+        if self._curl_session is not None:
+            # With impersonate= the requests go out here, and kept using the
+            # proxy the client was created with.
+            self._curl_session.proxies = {'all': url} if url else {}
 
     def _get_csrf_token(self) -> str:
         """

@@ -324,6 +324,10 @@ class GuestClient:
         self.http._mounts = {
             URLPattern('all://'): AsyncHTTPTransport(proxy=url)
         }
+        if self._curl_session is not None:
+            # With impersonate= the requests go out here, and kept using the
+            # proxy the client was created with.
+            self._curl_session.proxies = {'all': url} if url else {}
 
     @property
     def _base_headers(self) -> dict[str, str]:

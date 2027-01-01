@@ -325,13 +325,19 @@ def _ntp_metadata() -> dict:
 class _Http:
     """Shared async HTTP client for proxsee / chatman / janus calls."""
 
-    def __init__(self, timeout: float = 30.0):
+    def __init__(self, owner: 'Client | None' = None, timeout: float = 30.0):
+        self._owner = owner
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
+        self._proxy = None
 
     async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=self._timeout)
+        # These calls used to go out directly, whatever proxy the client had.
+        proxy = getattr(self._owner, '_proxy', None)
+        if (self._client is None or self._client.is_closed
+                or proxy != self._proxy):
+            self._client = httpx.AsyncClient(timeout=self._timeout, proxy=proxy)
+            self._proxy = proxy
         return self._client
 
     async def post(
@@ -407,7 +413,7 @@ class ProxseeApi:
 
     def __init__(self, client: 'Client'):
         self._client = client
-        self._http = _Http()
+        self._http = _Http(client)
         self._token: str | None = None
         self._user: dict | None = None
         self._user_type: str | None = None
@@ -621,7 +627,7 @@ class ChatmanApi:
 
     def __init__(self, client: 'Client', proxsee: ProxseeApi | None = None):
         self._client = client
-        self._http = _Http()
+        self._http = _Http(client)
         # Share the facade's proxsee session: a private one logged in a
         # second time and its HTTP client was never closed.
         self._proxsee = proxsee or ProxseeApi(client)
@@ -1665,7 +1671,7 @@ class Spaces:
         self._client = client
         self.proxsee = ProxseeApi(client)
         self.chatman = ChatmanApi(client, self.proxsee)
-        self._http = _Http()
+        self._http = _Http(client)
         self._host_sessions: dict[str, str] = {}
 
     # -- metadata / discovery ----------------------------------------------
