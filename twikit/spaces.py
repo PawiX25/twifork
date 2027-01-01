@@ -336,7 +336,7 @@ class _Http:
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
         self._proxy = None
-        # Requests still running on each pool, see _request().
+        # Requests still running on each pool, see _send().
         self._running: dict[httpx.AsyncClient, int] = {}
 
     async def _get_client(self) -> httpx.AsyncClient:
@@ -349,6 +349,9 @@ class _Http:
         return self._client
 
     async def _request(self, method: str, url: str, **kwargs) -> dict:
+        return self._check(await self._send(method, url, **kwargs), url)
+
+    async def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
         client = await self._get_client()
         self._running[client] = self._running.get(client, 0) + 1
         try:
@@ -365,7 +368,7 @@ class _Http:
             ]:
                 del self._running[old]
                 await old.aclose()
-        return self._check(resp, url)
+        return resp
 
     async def post(
         self,

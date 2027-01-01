@@ -834,8 +834,7 @@ async def _copy(
 async def hls_segments(http: _Http, url: str) -> AsyncIterator[bytes]:
     """Yield the media segments of an HLS stream, following a live one."""
     async def fetch(url: str) -> httpx.Response:
-        client = await http._get_client()
-        response = await client.get(url, follow_redirects=True)
+        response = await http._send('GET', url, follow_redirects=True)
         if response.status_code >= 400:
             error = SpaceError(f'{url} returned HTTP {response.status_code}')
             error.status_code = response.status_code
