@@ -692,8 +692,8 @@ class ChatmanApi:
         """
         Get the guest-service token once and set the chat access token.
 
-        With ``broadcast_id`` the chat token is used for that Space only;
-        without it, for every call from now on.
+        With ``broadcast_id`` the chat token is kept for that Space; without
+        it, it is used for every call from now on.
         """
         if self._initialized:
             # The guest-service authorization is account-scoped, but the
@@ -720,6 +720,11 @@ class ChatmanApi:
             self._room_tokens[broadcast_id] = token
         else:
             self._room_tokens.clear()
+
+    def _has_token(self, broadcast_id: str) -> bool:
+        if self._room_tokens:
+            return broadcast_id in self._room_tokens
+        return self._chat_access_token is not None
 
     async def _post(self, endpoint: str, payload: dict) -> dict:
         if not self._initialized:
@@ -2042,6 +2047,16 @@ class Spaces:
         await self.chatman.initialize(chat_token, space_id)
         return space_id
 
+    async def _ensure_room(
+        self, space_id: str, session_uuid: str | None = None
+    ) -> None:
+        """Like _ensure_chatman(), but without a request when chatman has
+        the chat token of this Space already."""
+        if not self.chatman._has_token(space_id):
+            await self._ensure_chatman(space_id)
+        if session_uuid:
+            self.chatman._session_rooms[session_uuid] = space_id
+
     async def join(
         self,
         space: Space | str,
@@ -2102,7 +2117,7 @@ class Spaces:
             joined = await self.join(sp, **join_kwargs)
             session_uuid = joined.get('session_uuid')
         elif sp.id:
-            self.chatman._session_rooms[session_uuid] = sp.id
+            await self._ensure_room(sp.id, session_uuid)
         if not session_uuid:
             raise SpaceError(f'no session_uuid for speak() on {space}')
         neg = await self.chatman.negotiate_stream(session_uuid)
@@ -2459,9 +2474,11 @@ class Spaces:
         )
 
     async def mute_speaker(self, space_id: str, session_uuid: str) -> dict:
+        await self._ensure_room(space_id)
         return await self.chatman.mute_speaker(session_uuid, space_id)
 
     async def unmute_speaker(self, space_id: str, session_uuid: str) -> dict:
+        await self._ensure_room(space_id)
         return await self.chatman.unmute_speaker(session_uuid, space_id)
 
     async def approve(
@@ -2531,18 +2548,22 @@ class Spaces:
     async def remove_participant(
         self, space_id: str, user_ids: list[str]
     ) -> dict:
+        await self._ensure_room(space_id)
         return await self.chatman.remove_participant(space_id, user_ids)
 
     async def raise_hand(self, space_id: str, session_uuid: str) -> dict:
+        await self._ensure_room(space_id)
         return await self.chatman.raise_hand(session_uuid, space_id)
 
     async def lower_hand(self, space_id: str, session_uuid: str) -> dict:
+        await self._ensure_room(space_id)
         return await self.chatman.lower_hand(session_uuid, space_id)
 
     async def cancel_speaker_request(
         self, space_id: str, session_uuid: str
     ) -> dict:
         """Withdraw a pending speaker request."""
+        await self._ensure_room(space_id)
         return await self.chatman.cancel_speaker_request(space_id, session_uuid)
 
     async def add_sharing(self, space_id: str, tweet_id: str) -> None:
