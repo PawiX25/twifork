@@ -19,7 +19,8 @@ This demo:
   1. fetches a Space by id (or searches for live ones),
   2. prints its stream URL (HLS) and latest chat messages,
   3. with SPACES_CREATE=1: creates a live Space, confirms it is Running,
-     then ends it (a few seconds of visibility).
+     then ends it (a few seconds of visibility),
+  4. with SPACES_SPEAK=<space id>: speaks into that Space for 20 seconds.
 """
 
 import asyncio
@@ -39,6 +40,14 @@ async def main() -> None:
         'auth_token': os.environ['AUTH_TOKEN'],
         'ct0': os.environ['CT0'],
     })
+    try:
+        await demo(client)
+    finally:
+        await client.spaces.aclose()
+        await client.http.aclose()
+
+
+async def demo(client: twikit.Client) -> None:
     user_id = await client.user_id()
     print(f'logged in as {user_id}')
 
@@ -55,31 +64,41 @@ async def main() -> None:
 
     # 3. HLS stream url (listen with ffmpeg: ffmpeg -i <url> out.m4a)
     if space.media_key:
-        stream = await client.spaces.get_stream(space.media_key)
-        print(f'HLS url: {stream.hls_url}')
+        try:
+            stream = await client.spaces.get_stream(space.media_key)
+            print(f'HLS url: {stream.hls_url}')
+        except twikit.NotFound:
+            print('no stream: the Space is over')
 
     # 4. chat history (works for live and replay)
     try:
         chat = await client.spaces.chat(space)
         print(f'chat read_only={chat.read_only} ws={chat._ws is not None}')
-        for msg in (await chat.history(limit=5))[:3]:
-            print('  msg:', (msg.body or '')[:60])
-    except Exception as e:
+        try:
+            for msg in (await chat.history(limit=5))[:3]:
+                print('  msg:', (msg.body or '')[:60])
+        finally:
+            await chat.close()
+    except twikit.SpaceError as e:
         print('chat unavailable:', e)
 
     # 5. create -> confirm live -> end (opt-in, visible action)
-    if os.environ.get('SPACES_CREATE'):
+    if os.environ.get('SPACES_CREATE') == '1':
         created = await client.spaces.create_space(
             title='twifork spaces demo',
             conversation_controls=2,
         )
         space_id = (created.get('broadcast') or {}).get('id')
         print(f'created {space_id}')
-        await asyncio.sleep(3)
-        live_space = await client.spaces.get_space(space_id)
-        print(f'state: {live_space.state} (expect Running)')
-        await client.spaces.end_space(space_id)
-        print(f'ended {space_id}')
+        try:
+            await asyncio.sleep(3)
+            live_space = await client.spaces.get_space(space_id)
+            print(f'state: {live_space.state} (expect Running)')
+        finally:
+            # Whatever happened above, do not leave it live. This raises if
+            # X does not end it.
+            await client.spaces.end_space(space_id)
+            print(f'ended {space_id}')
 
     # 6. speak (opt-in, visible): stream a paced sine wave into a live
     #    Space as an approved speaker. Hosts use
@@ -136,8 +155,6 @@ async def main() -> None:
             await asyncio.sleep(20)
         finally:
             await session.close()
-
-    await client.http.aclose()
 
 
 if __name__ == '__main__':
