@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from httpx import Response
 
     from .client.client import Client
+    from .community import Community
     from .utils import Result
 
 
@@ -105,6 +106,11 @@ class Tweet:
     conversation_ids : list[:class:`str`] | None
         IDs of every tweet in the conversation module this tweet arrived in,
         as X grouped them. None when the tweet did not come from one.
+    community : :class:`.Community` | None
+        The community the tweet was posted in, on tweets from
+        :func:`.Client.get_communities_timeline`. None otherwise.
+        :func:`update` refreshes it only when X sends the community along;
+        ``tweet.community.update()`` always does.
     source : :class:`str` | None
         The raw source anchor of the client the tweet was posted from.
     source_name : :class:`str` | None
@@ -124,6 +130,7 @@ class Tweet:
         self.related_tweets: list[Tweet] | None = None
         self.thread: list[Tweet] | None = None
         self.conversation_ids: list[str] | None = None
+        self.community: Community | None = None
 
     @property
     def id(self) -> str:
@@ -715,6 +722,20 @@ class Tweet:
 
     async def update(self) -> None:
         new = await self._client.get_tweet_by_id(self.id)
+        if self.community is not None:
+            # community.py imports this module.
+            from .community import Community
+            data = subobject(
+                subobject(new._data, 'community_results'), 'result'
+            )
+            # Measured: X leaves the community out of this answer. The tweet
+            # is still in it, so keep what the timeline said then.
+            if data.get('id_str'):
+                new.community = Community(
+                    self._client, {**data, 'rest_id': data['id_str']}
+                )
+            else:
+                new.community = self.community
         self.__dict__.update(new.__dict__)
 
     def __repr__(self) -> str:
