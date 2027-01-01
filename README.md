@@ -146,15 +146,18 @@ More examples: https://github.com/PawiX25/twifork/tree/main/examples
 - **X Spaces** — read, search, create, publish, moderate and end audio
   Spaces, HLS stream urls, chat history and live chat. No extra packages for
   the core flow (`pip install twifork[spaces]` adds WebRTC voice + live chat
-  WebSocket). See `examples/spaces.py`:
+  WebSocket). See `examples/spaces.py`; inside an `async` function, with the
+  `client` from above:
 
   ```python
   space = await client.spaces.get_space('1DXGydznBYWKM')
   stream = await client.spaces.get_stream(space.media_key)   # HLS url
-  chat = await client.spaces.chat(space)                     # history
   created = await client.spaces.create_space(title='hi')     # go live
   await client.spaces.end_space(created['broadcast']['id'])
   ```
+
+  X has returned no chat endpoint since November 2026, so chat currently
+  raises `SpaceError`; see the [Spaces guide](docs/spaces.rst).
 
 ## Documentation
 

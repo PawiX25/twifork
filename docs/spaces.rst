@@ -14,41 +14,53 @@ packages:
 
 .. code-block:: bash
 
-    pip install twifork[spaces]   # aiortc + websockets
+    pip install twifork[spaces]   # aiortc, websockets, python-socks
 
 Quick tour
 ----------
 
 .. code-block:: python
 
+    import asyncio
     import twikit
 
-    client = twikit.Client(language='ja')
-    client.set_cookies({'auth_token': '...', 'ct0': '...'})
+    async def main():
+        client = twikit.Client(language='ja')
+        client.set_cookies({'auth_token': '...', 'ct0': '...'})
 
-    # metadata
-    space = await client.spaces.get_space('1DXGydznBYWKM')
-    print(space.state, space.title, space.media_key)
+        # metadata
+        space = await client.spaces.get_space('1DXGydznBYWKM')
+        print(space.state, space.title, space.media_key)
 
-    # search live spaces
-    live = await client.spaces.search('vtuber', filter='Live')
+        # search live spaces
+        live = await client.spaces.search('vtuber', filter='Live')
 
-    # HLS stream url (listen/replay with ffmpeg: ffmpeg -i <url> out.m4a)
-    stream = await client.spaces.get_stream(space.media_key)
-    print(stream.hls_url)
+        # HLS stream url (listen/replay with ffmpeg: ffmpeg -i <url> out.m4a)
+        stream = await client.spaces.get_stream(space.media_key)
+        print(stream.hls_url)
 
-    # chat history (works for live and replay)
-    chat = await client.spaces.chat(space)
-    for msg in await chat.history(limit=10):
-        print(msg.body)
+        # chat history; X gives no access to it at the moment, see
+        # "Measured chat behaviour" below
+        try:
+            chat = await client.spaces.chat(space)
+            for msg in await chat.history(limit=10):
+                print(msg.body)
+            await chat.close()
+        except twikit.SpaceError as error:
+            print('no chat:', error)
 
-    # create a live space, confirm it, end it
-    created = await client.spaces.create_space(
-        title='hello from twifork',
-        conversation_controls=2,          # 0=invited, 1=followed, 2=everyone
-    )
-    space_id = (created['broadcast'])['id']
-    await client.spaces.end_space(space_id)
+        # create a live space, then end it
+        created = await client.spaces.create_space(
+            title='hello from twifork',
+            conversation_controls=2,      # 0=request/approval, 2=everyone
+        )
+        await client.spaces.end_space(created['broadcast']['id'])
+
+        # close the connections
+        await client.spaces.aclose()
+        await client.http.aclose()
+
+    asyncio.run(main())
 
 Reference
 ---------
@@ -65,7 +77,8 @@ Broadcast lifecycle
       publishes the Space. ``scheduled_start_time`` is epoch milliseconds
       (seconds are converted automatically). Live publishing drives the Janus
       room flow internally; no extra packages needed.
-    - :meth:`twikit.spaces.Spaces.end_space`
+    - :meth:`twikit.spaces.Spaces.end_space` — raises :class:`SpaceError`
+      when X refuses and the Space is not over already.
     - :meth:`twikit.spaces.Spaces.cancel_scheduled_space` /
       ``get_scheduled_spaces``
 
@@ -89,6 +102,25 @@ Moderation (host/admin)
       approve/reject speaker requests, remove participant, add/remove admin,
       invite to speak, set space settings — all under
       :meth:`twikit.spaces.Spaces` shortcuts or :class:`twikit.spaces.ChatmanApi`.
+
+Accounts and proxy
+------------------
+
+* **Take ``client.spaces`` again after changing the account.** A
+  :class:`twikit.spaces.Spaces` object or a chat kept in a variable belongs
+  to the account it logged in with. After ``set_cookies()`` with another
+  account it raises :class:`ClientTransactionError` instead of going on as
+  the previous one.
+* **The proxy of the client covers the HTTP calls and the chat WebSocket.**
+  Without one both follow the proxy environment variables. If the proxy
+  cannot be used, ``chat.listen()`` and ``chat.send()`` raise
+  :class:`SpaceError`; the chat never connects directly instead. A SOCKS
+  proxy needs ``python-socks`` and any proxy needs ``websockets`` 15.0, both
+  part of ``twifork[spaces]``.
+* **An open chat keeps the connection it was opened with.** After a change
+  of ``client.proxy`` the next HTTP call uses the new one; call
+  ``await chat.connect()`` to open the chat again through it, and start
+  ``chat.listen()`` again.
 
 Under the hood
 --------------
