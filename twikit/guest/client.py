@@ -567,10 +567,12 @@ class GuestClient:
         .get_user_by_screen_name
         """
         tweet_type = tweet_type.capitalize()
-        f = {
-            'Tweets': self.gql.user_tweets,
-        }[tweet_type]
-        response, _ = await f(user_id, count, None)
+        if tweet_type != 'Tweets':
+            raise ValueError(
+                f"Invalid tweet_type {tweet_type!r}; only 'Tweets' is "
+                'available to a guest.'
+            )
+        response, _ = await self.gql.user_tweets(user_id, count, None)
         instructions = _timeline_instructions(response)
         results = []
 
