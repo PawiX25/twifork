@@ -4,6 +4,7 @@ import re
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from .errors import TweetNotAvailable
 from .geo import Place
 from .media import MEDIA_TYPE, _media_from_data
 from .user import User
@@ -500,17 +501,35 @@ class Tweet:
 
     async def delete_retweet(self) -> Response:
         """
-        Deletes the retweet.
+        Deletes the retweet. Works on the original tweet and on the retweet
+        as it appears in a timeline.
 
         Returns
         -------
         :class:`httpx.Response`
             Response returned from twitter api.
 
+        Raises
+        ------
+        :exc:`TweetNotAvailable` : If the tweet is a retweet and X did not
+            say of which tweet.
+
         See Also
         --------
         Client.delete_retweet
         """
+        # X undoes a retweet by the id of the original. Measured: given the
+        # id of the retweet itself it answers 200 and removes nothing.
+        wrapper = self._legacy.get('retweeted_status_result')
+        if wrapper is not None:
+            source = wrapper.get('result') if isinstance(wrapper, dict) else None
+            if isinstance(source, dict) and 'tweet' in source:
+                source = source['tweet']
+            if (not isinstance(source, dict)
+                    or source.get('__typename') in ('TweetTombstone', 'TweetUnavailable')
+                    or not source.get('rest_id')):
+                raise TweetNotAvailable('The original tweet is unavailable.')
+            return await self._client.delete_retweet(source['rest_id'])
         return await self._client.delete_retweet(self.id)
 
     async def bookmark(self) -> Response:
