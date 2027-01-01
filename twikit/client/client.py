@@ -19,7 +19,7 @@ import filetype
 import pyotp
 from httpx import (
     AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, Request, Response,
-    TooManyRedirects
+    Timeout, TooManyRedirects
 )
 from httpx._utils import URLPattern
 
@@ -149,6 +149,19 @@ class _TransactionSession:
         )
 
 
+def _curl_timeout(timeout: Any) -> float | tuple[float, float] | None:
+    """
+    An httpx timeout as curl_cffi takes it. httpx limits every read and write
+    separately, curl the request as a whole.
+    """
+    timeout = Timeout(timeout)
+    if timeout.read is None or timeout.write is None:
+        return None
+    if timeout.connect == timeout.read == timeout.write:
+        return timeout.read
+    return timeout.connect or 0, max(timeout.read, timeout.write)
+
+
 def _curl_cookies(jar: Cookies, url: str) -> CookieJar:
     """
     The cookies as curl_cffi takes them, with their domain, path and secure
@@ -239,7 +252,15 @@ class Client:
         self._curl_session = None
         if impersonate is not None:
             from curl_cffi.requests import AsyncSession
-            self._curl_session = AsyncSession(proxy=proxy, impersonate=impersonate)
+            # curl_cffi's own default (30 s) stays unless a timeout was asked
+            # for: httpx's is 5 s, too short for a whole upload or download.
+            options = (
+                {'timeout': _curl_timeout(kwargs['timeout'])}
+                if 'timeout' in kwargs else {}
+            )
+            self._curl_session = AsyncSession(
+                proxy=proxy, impersonate=impersonate, **options
+            )
         self.captcha_solver = captcha_solver
         if captcha_solver is not None:
             captcha_solver.client = self
@@ -292,6 +313,8 @@ class Client:
                 'headers', 'params', 'data', 'json', 'timeout'
             ) if key in kwargs
         }
+        if 'timeout' in forwarded:
+            forwarded['timeout'] = _curl_timeout(forwarded['timeout'])
         files = kwargs.get('files')
         if files:
             # curl_cffi has no `files=`; it wants a CurlMime. Translate the
