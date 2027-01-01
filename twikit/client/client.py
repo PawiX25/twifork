@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 import io
 import json
@@ -15,7 +16,9 @@ from urllib.parse import urlparse
 
 import filetype
 import pyotp
-from httpx import AsyncClient, AsyncHTTPTransport, HTTPError, Request, Response
+from httpx import (
+    AsyncClient, AsyncHTTPTransport, Cookies, HTTPError, Request, Response
+)
 from httpx._utils import URLPattern
 
 from .._captcha import Capsolver
@@ -128,12 +131,20 @@ class _TransactionSession:
     """
     Minimal session the transaction handshake needs, routed through
     Client._send so impersonate= applies to it too.
+
+    It works on a copy of the cookies, so nothing the page sets reaches the
+    client, and stops as soon as set_cookies() changed the account.
     """
     def __init__(self, client: Client) -> None:
         self._client = client
+        self._account = client.http.cookies
+        self._cookies = Cookies(self._account)
 
     async def request(self, method: str = 'GET', url: str = '', **kwargs):
-        return await self._client._send(method, url, **kwargs)
+        self._client._raise_if_account_changed(self._account)
+        return await self._client._send(
+            method, url, jar=self._cookies, **kwargs
+        )
 
 
 def _conversation_author_id(item: dict) -> str | None:
@@ -213,6 +224,7 @@ class Client:
         if captcha_solver is not None:
             captcha_solver.client = self
         self.client_transaction = ClientTransaction()
+        self._handshake_lock = asyncio.Lock()
 
         self._token = TOKEN
         self._user_id = None
@@ -223,14 +235,30 @@ class Client:
         self.v11 = V11Client(self)
         # Spaces (create/join/listen/speak/end/chat) — see twikit/spaces.py
         self.spaces = Spaces(self)
+
+        # Cookies given as a dict carry no domain, and httpx sends those to
+        # every host. A jar that names its domains is left as it is.
+        for cookie in list(self.http.cookies.jar):
+            if cookie.domain in ('', DOMAIN):
+                self._set_cookie(cookie.name, cookie.value)
         # Headers of the most recent response. X reports the remaining budget
         # on every call, but until now it was only reachable from a 429, which
         # is exactly one request too late to be useful.
         self._response_headers: dict | None = None
 
-    async def _send(self, method, url, **kwargs) -> Response:
+    async def _send(
+        self, method, url, jar: Cookies | None = None, **kwargs
+    ) -> Response:
+        # Held on to for the whole request: another account gets a new jar,
+        # and what X sets in answer to the previous one must not end up there.
+        if jar is None:
+            jar = self.http.cookies
         if self._curl_session is None:
-            return await self.http.request(method, url, **kwargs)
+            # httpx stores response cookies in the client that sent the
+            # request, so send from a view of it that keeps this jar.
+            http = copy.copy(self.http)
+            http._cookies = jar
+            return await http.request(method, url, **kwargs)
         # Route through curl_cffi, sharing the httpx cookie jar both ways so that
         # ct0, auth and cookie persistence keep working unchanged.
         #
@@ -277,7 +305,7 @@ class Client:
         # auth_token, ct0, kdt and twid all went to abs.twimg.com on the
         # handshake fetch, and to pbs.twimg.com on media downloads. Send only
         # what belongs to this host.
-        sent = self._cookies_for(url)
+        sent = self._cookies_for(url, jar)
         r = await self._curl_session.request(
             method, url,
             cookies=sent,
@@ -296,7 +324,7 @@ class Client:
         for cookie in r.cookies.jar:
             if sent.get(cookie.name) == cookie.value:
                 continue
-            self.http.cookies.set(
+            jar.set(
                 cookie.name, cookie.value, domain=cookie.domain or ''
             )
         # Every request supplies its cookies explicitly, so curl's own jar is
@@ -345,21 +373,28 @@ class Client:
         headers = kwargs.pop('headers', {})
 
         if not self.client_transaction.is_inited():
-            cookies_backup = self.get_cookies().copy()
+            account = self.http.cookies
+            csrf_token = self._get_csrf_token()
             ct_headers = {
                 'Accept-Language': f'{self.language},{self.language.split("-")[0]};q=0.9',
                 'Cache-Control': 'no-cache',
                 'Referer': f'https://{DOMAIN}',
                 'User-Agent': self._user_agent
             }
-            # The handshake used to go out on raw httpx, so impersonate= did
-            # not cover the very first (and most filtered) request - users set
-            # it to get past Cloudflare and still got 403 here.
-            await self.client_transaction.init(
-                _TransactionSession(self), ct_headers
-            )
-            # Internal restore: must not invalidate the handshake we just did.
-            self._restore_cookies(cookies_backup)
+            async with self._handshake_lock:
+                # The handshake used to go out on raw httpx, so impersonate=
+                # did not cover the very first (and most filtered) request -
+                # users set it to get past Cloudflare and still got 403 here.
+                if not self.client_transaction.is_inited():
+                    await self.client_transaction.init(
+                        _TransactionSession(self), ct_headers
+                    )
+            self._raise_if_account_changed(account)
+            # The headers were built before the wait, and X may have renewed
+            # ct0 in answer to another request since.
+            for key, value in headers.items():
+                if key.lower() == 'x-csrf-token' and value == csrf_token:
+                    headers[key] = self._get_csrf_token()
 
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
         headers['X-Client-Transaction-Id'] = tid
@@ -448,6 +483,19 @@ class Client:
 
         return response_data, response
 
+    def _raise_if_account_changed(self, account: Cookies) -> None:
+        """
+        Stop a call when the account changed while it waited: going on would
+        do with one account what was asked of another. ``account`` is the
+        ``http.cookies`` the call started with.
+        """
+        if self.http.cookies is not account:
+            raise ClientTransactionError(
+                'The cookies were replaced with another account while this call '
+                'was still waiting, so it was not carried out. Repeat it if '
+                'the new account should make it.'
+            )
+
     async def get(self, url, **kwargs) -> tuple[dict | Any, Response]:
         ':meta private:'
         return await self.request('GET', url, **kwargs)
@@ -474,6 +522,16 @@ class Client:
             self.http.cookies.jar.clear(
                 cookie.domain, cookie.path, cookie.name
             )
+        # X renews ct0 for .x.com only. The old one left under .twitter.com
+        # was then read for the CSRF header, and every later request failed
+        # with 403, code 353.
+        for cookie in list(self.http.cookies.jar):
+            if (cookie.name == 'ct0' and cookie.domain == f'.{DOMAIN}'
+                    and cookie.path == '/'
+                    and cookie.value != self._get_csrf_token()):
+                for domain in COOKIE_DOMAINS:
+                    if domain != cookie.domain:
+                        self.http.cookies.set('ct0', cookie.value, domain=domain)
 
     @property
     def proxy(self) -> str:
@@ -636,7 +694,8 @@ class Client:
         ...     password='00000000'
         ... )
         """
-        self.http.cookies.clear()
+        # A new jar, not a cleared one; see set_cookies().
+        self.http.cookies = None
 
         if cookies_file and os.path.exists(cookies_file):
             self.load_cookies(cookies_file)
@@ -1098,11 +1157,13 @@ class Client:
         with open(path, 'w', encoding='utf-8') as f:
             json.dump(self.get_cookies(), f)
 
-    def _cookies_for(self, url: str) -> dict:
+    def _cookies_for(
+        self, url: str, jar: Cookies | None = None
+    ) -> dict:
         """Cookies from the jar that belong to this URL's host."""
         host = urlparse(url).hostname or ''
         cookies = {}
-        for cookie in self.http.cookies.jar:
+        for cookie in (self.http.cookies if jar is None else jar).jar:
             domain = cookie.domain or ''
             if not domain:
                 cookies[cookie.name] = cookie.value
@@ -1187,7 +1248,16 @@ class Client:
                 for c in cookies
                 if isinstance(c, dict) and 'name' in c and 'value' in c
             }
-        if clear_cookies:
+        account = self.get_cookies().get('auth_token')
+        new_account = dict(cookies).get(
+            'auth_token', None if clear_cookies else account
+        )
+        if new_account != account:
+            # Another account gets a jar of its own. Requests of the previous
+            # one may still be running, and what X sets in answer to them
+            # used to end up among the new account's cookies.
+            self.http.cookies = None if clear_cookies else self.http.cookies
+        elif clear_cookies:
             self.http.cookies.clear()
         # Updating from a plain dict produces cookies with no domain, and
         # httpx sends those to *every* host - the handshake alone would ship
@@ -1213,6 +1283,9 @@ class Client:
         # to the session that fetched them, so they have to go as well.
         self._user_id = None
         self.client_transaction.reset()
+        if self.get_cookies().get('auth_token') != account:
+            # Spaces logs in to its own API and kept acting as the old account.
+            self.spaces = Spaces(self)
 
     def load_cookies(self, path: str) -> None:
         """
@@ -1270,9 +1343,14 @@ class Client:
         """
         if self._user_id is not None:
             return self._user_id
+        account = self.http.cookies
         response, _ = await self.v11.settings()
-        screen_name = response['screen_name']
-        self._user_id = (await self.get_user_by_screen_name(screen_name)).id
+        self._raise_if_account_changed(account)
+        user = await self.get_user_by_screen_name(response['screen_name'])
+        # Keeping the id of a replaced account addressed the wrong "me" in
+        # every later call.
+        self._raise_if_account_changed(account)
+        self._user_id = user.id
         return self._user_id
 
     async def user(self) -> User:
