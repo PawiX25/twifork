@@ -44,17 +44,21 @@ class StreamingSession:
         self._renewer: asyncio.Task | None = None
         self._closed = False
         self._account = client.http.cookies
+        # One change of the subscriptions at a time: a renewal still on its
+        # way brought back a topic that was unsubscribed meanwhile.
+        self._updating = asyncio.Lock()
 
     async def reconnect(self) -> tuple[str, Payload]:
         """
         Reconnects the session.
         """
-        stream, config_event = await self._client._open_stream(
-            self.topics, self._account
-        )
-        self.id = config_event[1].config.session_id
-        self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
-        self._stream = stream
+        async with self._updating:
+            stream, config_event = await self._client._open_stream(
+                self.topics, self._account
+            )
+            self.id = config_event[1].config.session_id
+            self.subscription_ttl_millis = config_event[1].config.subscription_ttl_millis
+            self._stream = stream
         if self._closed:
             # close() ran while this was connecting and could only reach the
             # stream being replaced.
@@ -71,7 +75,8 @@ class StreamingSession:
             if self._client.http.cookies is not self._account:
                 return
             try:
-                await self._client._update_subscriptions(self, set(self.topics))
+                async with self._updating:
+                    await self._client._update_subscriptions(self, set(self.topics))
             except Exception:
                 # A dead session shows up on the stream itself.
                 pass
@@ -116,9 +121,10 @@ class StreamingSession:
         --------
         .Topic
         """
-        return await self._client._update_subscriptions(
-            self, subscribe, unsubscribe
-        )
+        async with self._updating:
+            return await self._client._update_subscriptions(
+                self, subscribe, unsubscribe
+            )
 
     async def __aiter__(self) -> AsyncGenerator[tuple[str, Payload]]:
         renewer = self._renewer = asyncio.create_task(self._renew_subscriptions())
