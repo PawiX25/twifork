@@ -262,6 +262,7 @@ def build_user_data(raw_data: dict) -> dict:
             'entities': raw_data.get('entities'),
             'pinned_tweet_ids_str': raw_data.get('pinned_tweet_ids_str'),
             'verified': raw_data.get('verified'),
+            'verified_type': raw_data.get('ext_verified_type'),
             # Always a bool, as from the other sources: X also sends null here,
             # measured for following and blocking on notification users.
             'protected': raw_data.get('protected') in (True, 1, 'true', '1'),
@@ -271,6 +272,7 @@ def build_user_data(raw_data: dict) -> dict:
             'blocked_by': raw_data.get('blocked_by') in (True, 1, 'true', '1'),
             'muting': raw_data.get('muting') in (True, 1, 'true', '1'),
             'live_following': raw_data.get('live_following') in (True, 1, 'true', '1'),
+            'notifications': raw_data.get('notifications') in (True, 1, 'true', '1'),
             'possibly_sensitive': raw_data.get('possibly_sensitive'),
             'can_dm': raw_data.get('can_dm'),
             'can_media_tag': raw_data.get('can_media_tag'),
@@ -288,6 +290,7 @@ def build_user_data(raw_data: dict) -> dict:
             'statuses_count': raw_data.get('statuses_count'),
             'is_translator': raw_data.get('is_translator'),
             'translator_type': raw_data.get('translator_type'),
+            'profile_interstitial_type': raw_data.get('profile_interstitial_type', ''),
             'withheld_in_countries': raw_data.get('withheld_in_countries'),
             'url': raw_data.get('url'),
             'profile_banner_url': raw_data.get('profile_banner_url')

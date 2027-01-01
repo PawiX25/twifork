@@ -211,7 +211,8 @@ class User:
         match = re.search(r'Automated by @(\w+)', long_description)
         self.automated_by: str | None = match.group(1) if match else None
         self.notifications_enabled: bool = subobject(
-            data, 'notifications_settings').get('notifications_enabled', False)
+            data, 'notifications_settings'
+        ).get('notifications_enabled', legacy.get('notifications', False))
         self.possibly_sensitive: bool = data.get(
             'possibly_sensitive', legacy.get('possibly_sensitive', False))
         self.can_dm: bool = dm_permissions.get('can_dm', legacy.get('can_dm', False))
