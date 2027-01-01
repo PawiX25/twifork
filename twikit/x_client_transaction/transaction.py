@@ -8,7 +8,7 @@ import base64
 import asyncio
 import hashlib
 from typing import Union, List
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 from functools import reduce
 from ..constants import DOMAIN
 from ..errors import AccountLocked, ClientTransactionError, InvalidSession
@@ -36,6 +36,12 @@ X_WEB_SIGNER_IMPORT_REGEX = re.compile(
     r"""import\([`"'](\.{1,2}/[\w./-]+\.js)[`"']\)\.then\(\(?\w+\)?=>\w+\.default\(\)""")
 TRANSACTION_HEADER = "x-client-transaction-id"
 FRAME_ID_REGEX = re.compile(r"loading-x-anim-\d+")
+RESTRICTED_MESSAGE = (
+    "x.com redirected to /account/access instead of serving the app, so the "
+    "X-Client-Transaction-Id handshake cannot be performed. The account is "
+    f"restricted - open https://{DOMAIN}/account/access in a browser to see "
+    "whether it is locked or suspended."
+)
 # (entry script URL, import map) -> indices. The map decides which chunks the
 # entry really loads, so it is part of the key; the cache spares the ~3 MB of
 # chunks the lookup walks through on every reset().
@@ -145,23 +151,31 @@ class ClientTransaction:
 
         Expired or missing cookies get a full logged-out page (~45 KB) with
         status 200, which get_indices() reports as InvalidSession. An error
-        status with an (almost) empty body is a different failure - the
-        request itself was turned away - and must not send users off to
-        re-export cookies that are fine.
+        status is a different failure - the request itself was turned away -
+        and must not send users off to re-export cookies that are fine,
+        however long the page that comes with it is.
         """
+        # A restricted account is redirected to /account/access, and that page
+        # is itself refused with a Cloudflare 403 - so where the fetch ended
+        # up has to be looked at before the status.
+        try:
+            url = urlparse(str(response.url))
+        except (AttributeError, RuntimeError):
+            url = None
+        if (url is not None and url.path.rstrip('/') == '/account/access'
+                and url.hostname in (DOMAIN, f'www.{DOMAIN}')
+                and not self.logged_out):
+            raise AccountLocked(RESTRICTED_MESSAGE)
         status = getattr(response, 'status_code', None)
         body = getattr(response, 'content', b'') or b''
-        if status is None or status < 400 or len(body) >= 1024:
-            return
-        if b'/account/access' in body:
-            # Leave the locked-account redirect to get_indices().
+        if status is None or status < 400:
             return
         raise ClientTransactionError(
             f"x.com refused the home page fetch (HTTP {status}, "
             f"{len(body)} bytes), so the X-Client-Transaction-Id handshake "
             "cannot be performed. This is not the logged-out page expired "
             "cookies get, so refreshing them will not help: the request was "
-            "rejected before any page was served - check the proxy / network "
+            "rejected before the app was served - check the proxy / network "
             "path, and the headers if you call the handshake yourself."
         )
 
@@ -201,13 +215,7 @@ class ClientTransaction:
                 # it says which one this is, so the message must not promise
                 # that unlocking will help.
                 if "/account/access" in response_str:
-                    raise AccountLocked(
-                        "x.com redirected to /account/access instead of "
-                        "serving the app, so the X-Client-Transaction-Id "
-                        "handshake cannot be performed. The account is "
-                        f"restricted - open https://{DOMAIN}/account/access "
-                        "in a browser to see whether it is locked or suspended."
-                    )
+                    raise AccountLocked(RESTRICTED_MESSAGE)
                 raise InvalidSession(
                     "x.com returned the logged-out page shell "
                     f"({len(response_str)} bytes, not the logged-in app), so the "
