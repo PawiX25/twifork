@@ -330,6 +330,8 @@ class _Http:
         self._timeout = timeout
         self._client: httpx.AsyncClient | None = None
         self._proxy = None
+        # Requests still running on each pool, see _request().
+        self._running: dict[httpx.AsyncClient, int] = {}
 
     async def _get_client(self) -> httpx.AsyncClient:
         # These calls used to go out directly, whatever proxy the client had.
@@ -340,6 +342,25 @@ class _Http:
             self._proxy = proxy
         return self._client
 
+    async def _request(self, method: str, url: str, **kwargs) -> dict:
+        client = await self._get_client()
+        self._running[client] = self._running.get(client, 0) + 1
+        try:
+            resp = await client.request(method, url, **kwargs)
+        finally:
+            if client in self._running:
+                self._running[client] -= 1
+            # A change of proxy replaces the pool, and the old one stayed
+            # open. It can only go once its last request is over: a Janus
+            # long poll may be waiting there.
+            for old in [
+                c for c, running in self._running.items()
+                if c is not self._client and not running
+            ]:
+                del self._running[old]
+                await old.aclose()
+        return self._check(resp, url)
+
     async def post(
         self,
         url: str,
@@ -347,11 +368,9 @@ class _Http:
         headers: dict | None = None,
         params: dict | None = None,
     ) -> dict:
-        client = await self._get_client()
-        resp = await client.post(
-            url, json=json_data or {}, headers=headers, params=params
+        return await self._request(
+            'POST', url, json=json_data or {}, headers=headers, params=params
         )
-        return self._check(resp, url)
 
     async def get(
         self,
@@ -360,12 +379,10 @@ class _Http:
         params: dict | None = None,
         timeout: float | None = None,
     ) -> dict:
-        client = await self._get_client()
-        resp = await client.get(
-            url, headers=headers, params=params,
+        return await self._request(
+            'GET', url, headers=headers, params=params,
             timeout=timeout or self._timeout
         )
-        return self._check(resp, url)
 
     @staticmethod
     def _check(resp: httpx.Response, url: str) -> dict:
@@ -384,8 +401,12 @@ class _Http:
             )
 
     async def aclose(self):
-        if self._client is not None and not self._client.is_closed:
-            await self._client.aclose()
+        clients = set(self._running)
+        self._running.clear()
+        if self._client is not None:
+            clients.add(self._client)
+        for client in clients:
+            await client.aclose()
 
 
 class SpaceError(Exception):
