@@ -303,7 +303,9 @@ class GuestClient:
         **kwargs
     ) -> tuple[dict | Any, Response]:
         ':meta private:'
-        headers = kwargs.pop('headers', {})
+        # A copy: callers may share one dict between requests, and a refresh in
+        # one of them made the others mistake the new token for the dead one.
+        headers = dict(kwargs.pop('headers', {}))
 
         await self._ensure_transaction()
         tid = self.client_transaction.generate_transaction_id(method=method, path=urlparse(url).path)
