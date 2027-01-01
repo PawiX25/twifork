@@ -5130,6 +5130,10 @@ class Client:
         --------
         .get_dm_history
         """
+        # Before the request: asked for after it, this was already the new
+        # account when the client was switched meanwhile, and the partner of
+        # every conversation came out wrong.
+        my_id = await self.user_id()
         if cursor is None:
             response, _ = await self.v11.dm_inbox(None)
         else:
@@ -5141,7 +5145,6 @@ class Client:
         state = response.get('inbox_initial_state') or response.get('user_events') or {}
 
         conversations = state.get('conversations') or {}
-        my_id = await self.user_id()
         results = [
             Conversation(self, data, my_id)
             for data in conversations.values()
