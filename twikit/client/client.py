@@ -1541,6 +1541,8 @@ class Client:
         ):
             raise ValueError(f'Invalid user id: {user_id!r}')
         self._act_as = user_id
+        # X names the delegated account as the own one from here on.
+        self._user_id = None
 
     async def user_id(self) -> str:
         """
