@@ -7,7 +7,7 @@ https://github.com/PawiX25/twifork
 A maintained fork of twikit. A Python library for interacting with the Twitter/X API.
 """
 
-__version__ = '2.5.2'
+__version__ = '2.5.3'
 
 import asyncio
 import os
