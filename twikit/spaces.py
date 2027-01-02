@@ -10,8 +10,9 @@ web-client APIs, reverse-engineered from the current web bundle (2026-08):
                                (createBroadcast, publishBroadcast, endBroadcast)
 * Control plane (mute,      — guest-cf.pscp.tv /api/v1 (chatman): join,
   settings, end, approve…)    audiospace/* endpoints
-* Chat                      — proxsee accessChat(Public) → chatapi v1
-                               (HTTP history + WebSocket)
+* Chat                      — api.x.com/live-chat (HTTP stream and replay
+                               log), GraphQL to send; until November 2026
+                               chatapi v1 (HTTP history + WebSocket)
 * Audio (speak & listen)    — Janus WebRTC videoroom (janus.plugin.videoroom),
                                ICE over UDP, or over TCP through a proxy,
                                aiortc for the peer connection (optional)
@@ -241,6 +242,26 @@ class ChatMessage:
     timestamp: int | None = None
     session_uuid: str | None = None
     kind: str | None = None
+
+    @classmethod
+    def _from_event(cls, raw: dict) -> 'ChatMessage':
+        """Parse an event of the /live-chat stream."""
+        user = raw.get('userInfo') or {}
+        timestamp = raw.get('ts')
+        return cls(
+            raw=raw,
+            type='message',
+            sender={
+                'twitter_id': raw.get('userId'),
+                'username': user.get('username'),
+                'display_name': user.get('displayName'),
+            },
+            body=raw.get('message'),
+            # Nanoseconds; the older chat messages had milliseconds.
+            timestamp=int(timestamp) // 10 ** 6 if timestamp else None,
+            session_uuid=raw.get('targetSessionUuid'),
+            kind=raw.get('chatType'),
+        )
 
     @classmethod
     def from_payload(cls, raw: dict) -> 'ChatMessage':
@@ -1696,9 +1717,13 @@ def _websocket_proxy(proxy, ws_url: str, version: str) -> str | None:
 
 class SpaceChat:
     """
-    Chat for a Space. History works over plain HTTP (no extra deps); live
-    receive + send use a WebSocket (requires the optional `websockets`
-    package).
+    Chat for a Space, as returned by :meth:`Spaces.chat`: :meth:`history`,
+    :meth:`listen`, :meth:`send` and :meth:`react` over plain HTTP, without
+    extra packages.
+
+    Created by hand with a chat token it speaks to the chat servers X used
+    until November 2026 (HTTP history, and a WebSocket that requires the
+    optional `websockets` package).
     """
 
     def __init__(
@@ -1708,7 +1733,14 @@ class SpaceChat:
         endpoint: str | None = None,
         room_id: str | None = None,
         access_token: str | None = None,
+        *,
+        spaces: 'Spaces | None' = None,
+        space_id: str | None = None,
     ):
+        self._spaces = spaces
+        self.space_id = space_id
+        self._account = proxsee._client.http.cookies
+        self._session_id = random.randrange(1, 2 ** 31)
         self._proxsee = proxsee
         self.chat_token = chat_token
         self.endpoint = endpoint
@@ -1723,6 +1755,8 @@ class SpaceChat:
         and the Space is live) open the live WebSocket. Replays are
         read-only: history works, the WS is not offered. Calling it again
         replaces the WebSocket with a new one."""
+        if self._spaces is not None:
+            return self
         # An earlier socket stayed open here with nothing pointing at it.
         await self.close()
         self._ws_error = None
@@ -1802,6 +1836,84 @@ class SpaceChat:
                 'install it with: pip install twifork[spaces]'
             ) from exc
 
+    async def _web_history(
+        self, cursor: str | None, limit: int
+    ) -> list[ChatMessage]:
+        self._check_chat_account()
+        events = []
+        try:
+            async for event in self._spaces.stream_live_chat(
+                self.space_id, cursor=cursor, replay=True
+            ):
+                events.append(event)
+        except SpaceError as error:
+            if error.status_code != 403:
+                raise
+            # The log is only there once the Space is over. While it is live
+            # the stream begins with the messages so far.
+            stream = self._spaces.stream_live_chat(
+                self.space_id, cursor=cursor
+            )
+            try:
+                while True:
+                    event = await asyncio.wait_for(anext(stream), 3)
+                    if event.get('isBackfill'):
+                        events.append(event)
+            except (asyncio.TimeoutError, StopAsyncIteration):
+                pass
+            finally:
+                await stream.aclose()
+        return [ChatMessage._from_event(e) for e in events[-limit:]]
+
+    async def _web_listen(self) -> AsyncIterator[dict]:
+        # X closes every stream after 300 s. What was written until the next
+        # one is open comes at its start, among the messages so far.
+        since = None
+        latest = 0
+        while True:
+            self._check_chat_account()
+            try:
+                async for event in self._spaces.stream_live_chat(
+                    self.space_id
+                ):
+                    self._check_chat_account()
+                    written = int(event.get('ts') or 0)
+                    latest = max(latest, written)
+                    if event.get('isBackfill') and (
+                        since is None or written <= since
+                    ):
+                        continue
+                    yield event
+            except SpaceError as error:
+                # X answers 403 once the Space is over.
+                if since is None or error.status_code != 403:
+                    raise
+                space = await self._spaces.get_space(self.space_id)
+                if space.is_live:
+                    raise
+                return
+            since = latest
+            await asyncio.sleep(1)
+
+    def _check_chat_account(self) -> None:
+        if self._proxsee._client.http.cookies is not self._account:
+            raise ClientTransactionError(
+                'This chat belongs to the account the client had before. '
+                'Take client.spaces.chat() again to act as the current one.'
+            )
+
+    async def _web_send(self, chat_type: int, message: str) -> None:
+        self._check_chat_account()
+        data, _ = await self._proxsee._client.gql.live_chat_send(
+            self.space_id, chat_type, message, self._session_id
+        )
+        # A refused message is answered with HTTP 200 and an error.
+        if not (data.get('data') or {}).get('live_chat_send_chat_gql'):
+            errors = data.get('errors') or [{}]
+            raise SpaceError(
+                f'X refused the message: {errors[0].get("message") or data}'
+            )
+
     def _require_live_websocket(self, action: str) -> None:
         if self._ws is not None:
             return
@@ -1827,6 +1939,13 @@ class SpaceChat:
     async def history(
         self, cursor: str | None = None, limit: int = 1000
     ) -> list[ChatMessage]:
+        """
+        The latest ``limit`` events of the chat so far: messages (``kind``
+        1), reactions (2) and events such as people joining. While the Space
+        is live X leaves out which emoji a past reaction was.
+        """
+        if self._spaces is not None:
+            return await self._web_history(cursor, limit)
         if not self.endpoint or not self.access_token:
             raise SpaceError('chat not connected; call connect() first')
         data = await self._proxsee.get_chat_history(
@@ -1836,7 +1955,14 @@ class SpaceChat:
         return [ChatMessage.from_payload(m) for m in messages]
 
     async def listen(self) -> AsyncIterator[ChatMessage]:
-        """Yield chat messages as they arrive (requires `websockets`)."""
+        """Yield chat events as they arrive: messages (``kind`` 1),
+        reactions (2) and events such as people joining. Earlier ones come
+        from :meth:`history`. Goes on until the Space is over, which it can
+        take up to five minutes to notice."""
+        if self._spaces is not None:
+            async for event in self._web_listen():
+                yield ChatMessage._from_event(event)
+            return
         self._require_live_websocket('live chat')
         async for raw in self._ws:
             try:
@@ -1849,8 +1975,10 @@ class SpaceChat:
                 yield ChatMessage.from_payload(data)
 
     async def send(self, text: str) -> None:
-        """Send a chat message (requires `websockets`). Public chat access is
-        read-only for non-participants; sending raises SpaceError then."""
+        """Send a chat message. Raises :class:`SpaceError` when X refuses
+        it."""
+        if self._spaces is not None:
+            return await self._web_send(1, text)
         if self.read_only:
             raise SpaceError(
                 'chat is read-only for this access level (replay or '
@@ -1899,6 +2027,12 @@ class SpaceChat:
             'kind': 1,
         }
         await self._ws.send(json.dumps(frame))
+
+    async def react(self, emoji: str) -> None:
+        """Send a reaction, a single emoji such as ``'💜'``."""
+        if self._spaces is None:
+            raise SpaceError('react() needs a chat from client.spaces.chat()')
+        await self._web_send(2, emoji)
 
     async def close(self):
         if self._ws is not None:
@@ -2583,25 +2717,10 @@ class Spaces:
     # -- chat --------------------------------------------------------------
 
     async def chat(self, space: Space | str) -> SpaceChat:
-        """Get a chat session for the Space (history + optional WS)."""
+        """Get the chat of a Space: read, listen, send and react."""
         if not isinstance(space, Space):
             space = await self.get_space(space)
-        chat_token = None
-        if space.media_key:
-            try:
-                stream = await self.get_stream(space.media_key)
-                chat_token = stream.chat_token
-            except Exception:
-                # ended spaces 404 on live_video_stream/status; fall back
-                # to the chat token embedded in the AudioSpaceById payload
-                chat_token = None
-        chat_token = chat_token or space.chat.get('chat_token')
-        if not chat_token:
-            raise SpaceError('could not resolve chat token for space')
-        await self.proxsee.login()
-        return await SpaceChat(
-            self.proxsee, chat_token
-        ).connect()
+        return SpaceChat(self.proxsee, '', spaces=self, space_id=space.id)
 
     async def stream_live_chat(
         self,
@@ -2618,11 +2737,14 @@ class Spaces:
         With ``replay=True`` the endpoint returns the chat log of an
         ended Space (``replay=1``), paged by ``cursor`` — no chat token
         needed, works for ended spaces too.
+
+        X closes the stream of a live Space after 300 seconds.
+        ``chat.listen()`` opens it again by itself; this method does not.
         """
         account = self._client.http.cookies
-        if not isinstance(space, Space):
-            space = await self.get_space(space)
-        space_id = space.id
+        space_id = (
+            space.id if isinstance(space, Space) else _extract_space_id(space)
+        )
         if not space_id:
             raise SpaceError('Space has no id')
         params = {
@@ -2652,14 +2774,20 @@ class Spaces:
         http = copy.copy(self._client.http)
         async with http.stream(
             'GET',
-            'https://x.com/live-chat',
+            # x.com itself answers 403 here.
+            'https://api.x.com/live-chat',
             params=params,
             headers=headers,
+            # Nothing arrives while nobody writes; the client's own limit
+            # ended the stream after a few quiet seconds.
+            timeout=httpx.Timeout(20, read=None),
         ) as response:
             if response.status_code != 200:
-                raise SpaceError(
+                error = SpaceError(
                     f'/live-chat returned HTTP {response.status_code}'
                 )
+                error.status_code = response.status_code
+                raise error
             buffer = ''
             async for chunk in response.aiter_text():
                 buffer += chunk

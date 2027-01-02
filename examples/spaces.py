@@ -73,7 +73,6 @@ async def demo(client: twikit.Client) -> None:
     # 4. chat history (works for live and replay)
     try:
         chat = await client.spaces.chat(space)
-        print(f'chat read_only={chat.read_only} ws={chat._ws is not None}')
         try:
             for msg in (await chat.history(limit=5))[:3]:
                 print('  msg:', (msg.body or '')[:60])

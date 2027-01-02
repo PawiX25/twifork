@@ -58,7 +58,7 @@ class Endpoint:
     LIVE_VIDEO_STREAM_STATUS = f'https://{DOMAIN}/i/api/1.1/live_video_stream/status/{{}}'
     # Live chat as a line-delimited HTTP stream (used by the web client's
     # live-chat sidebar; simpler than the chatman WebSocket).
-    LIVE_CHAT = f'https://{DOMAIN}/live-chat'
+    LIVE_CHAT = f'https://api.{DOMAIN}/live-chat'
 
 
 class V11Client:

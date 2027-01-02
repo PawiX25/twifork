@@ -39,15 +39,10 @@ Quick tour
         stream = await client.spaces.get_stream(space.media_key)
         print(stream.hls_url)
 
-        # chat history; X gives no access to it at the moment, see
-        # "Measured chat behaviour" below
-        try:
-            chat = await client.spaces.chat(space)
-            for msg in await chat.history(limit=10):
-                print(msg.body)
-            await chat.close()
-        except twikit.SpaceError as error:
-            print('no chat:', error)
+        # chat history
+        chat = await client.spaces.chat(space)
+        for msg in await chat.history(limit=10):
+            print(msg.sender['username'], msg.body)
 
         # create a live space, then end it
         created = await client.spaces.create_space(
@@ -92,8 +87,8 @@ Streaming
       retries a failed Janus/DTLS negotiation up to three times by default.
 
 Chat
-    - :meth:`twikit.spaces.Spaces.chat` — history over HTTP plus a live
-      WebSocket when the Space is running (requires ``websockets``).
+    - :meth:`twikit.spaces.Spaces.chat` — ``history()``, ``listen()``,
+      ``send()`` and ``react()``, no extra deps.
     - :meth:`twikit.spaces.Spaces.stream_live_chat` — live chat via the web
       client's HTTP stream, no extra deps.
 
@@ -111,16 +106,10 @@ Accounts and proxy
   to the account it logged in with. After ``set_cookies()`` with another
   account it raises :class:`ClientTransactionError` instead of going on as
   the previous one.
-* **The proxy of the client covers the HTTP calls and the chat WebSocket.**
-  Without one both follow the proxy environment variables. If the proxy
-  cannot be used, ``chat.listen()`` and ``chat.send()`` raise
-  :class:`SpaceError`; the chat never connects directly instead. A SOCKS
-  proxy needs ``python-socks`` and any proxy needs ``websockets`` 15.0, both
-  part of ``twifork[spaces]``.
-* **An open chat keeps the connection it was opened with.** After a change
-  of ``client.proxy`` the next HTTP call uses the new one; call
-  ``await chat.connect()`` to open the chat again through it, and start
-  ``chat.listen()`` again.
+* **The proxy of the client covers the HTTP calls and the chat.** Without one
+  they follow the proxy environment variables.
+* **A running** ``chat.listen()`` **keeps the connection it was opened
+  with.** After a change of ``client.proxy`` start it again.
 * **Open audio also stays on the proxy it was opened with.** Close the
   session and open it again to move it.
 
@@ -141,35 +130,34 @@ Spaces are built on three services:
   create session → attach ``janus.plugin.videoroom`` → create room → join as
   publisher/subscriber → SDP exchange.
 
-Chat history messages are parsed into :class:`twikit.spaces.ChatMessage`.
-The live WebSocket speaks the chatman protocol (``/chatapi/v1/chatnow``,
-auth + join control frames).
+Chat events are parsed into :class:`twikit.spaces.ChatMessage`.
 
-Measured chat behaviour against the production chatman:
+Chat, measured on X in January 2027 with two accounts in one Space::
 
-* **As of November 2026 X returns an empty ``endpoint`` from
-  ``accessChat``** (the web client gets the same answer), so there is no
-  chatman host to talk to: ``chat()`` / ``SpaceChat.connect()`` raise
-  :class:`SpaceError` instead of returning a session that cannot read or
-  send. The points below were measured before that change.
-* **History works for live and recorded replay** — ``chat.history()``
-  returns both join/presence events and messages sent while the Space was
-  live (message bodies come back with ``type`` 1 = Chat). An ended Space
-  needs an actual recording: setting replay availability without publishing
-  audio does not make X retain a replay chat token.
-* **The history endpoint 404s for the first ~60 seconds** after a Space
-  is created. Wait a bit (or retry) before calling ``history()``.
-* **Sending is two-way verified.** ``chat.send()`` broadcasts over the
-  chatnow WebSocket and every participant receives it; sent messages also
-  end up in history. The message body ``type`` is the numeric X8 enum
-  (1 = Chat) — the string ``"Chat"`` is rejected.
-* **Use ``accessChat``, not ``accessChatPublic``.** Public access comes
-  back ``read_only: true`` and ``send()`` refuses to work.
-* **Ended Spaces 404 on ``live_video_stream/status``** — ``chat()`` falls
-  back to the chat token embedded in the ``AudioSpaceById`` payload.
-* ``stream_live_chat`` (the web client's ``/live-chat`` HTTP stream) is
-  gated behind X feature flags and is not reliably reachable; prefer the
-  WebSocket (``chat.listen()``) for live chat.
+    chat = await client.spaces.chat(space)
+    await chat.send('hello')
+    await chat.react('💜')
+    async for msg in chat.listen():
+        print(msg.sender['username'], msg.kind, msg.body)
+
+* **Sending is two-way verified.** Text and reactions reach every listener,
+  the sender included. X's website itself only offers the reactions; its
+  text box is gone, but X still accepts and delivers text.
+* ``msg.kind`` is 1 for text and 2 for a reaction. Other numbers are events
+  without a text, such as 40 (control).
+* ``react()`` takes one emoji. X refuses anything else, and an empty text,
+  with an error that is raised as :class:`SpaceError`.
+* X closes a chat stream after five minutes. ``chat.listen()`` opens it again
+  and neither loses nor repeats a message; it ends once the Space is over,
+  which it notices at the next of these breaks.
+* **History works while the Space is live and after it ended.** While it is
+  live X leaves out which emoji a past reaction was.
+* The chat comes from ``api.x.com/live-chat``. The servers used before
+  (``accessChat`` and the chatman WebSocket) have been out of reach since
+  November 2026: X returns an empty ``endpoint``, and the
+  ``prod-chatman-ancillary-*.pscp.tv`` hosts reject valid tokens. A
+  :class:`twikit.spaces.SpaceChat` created by hand with a chat token still
+  uses them.
 
 Tweet sharing (verified live):
 

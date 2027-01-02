@@ -131,6 +131,7 @@ class Endpoint:
     AUDIO_SPACE_BY_ID = url('CSzFYPoVPLfqWFAJDsYZxQ/AudioSpaceById')
     AUDIO_SPACE_SEARCH = url('NTq79TuSz6fHj8lQaferJw/AudioSpaceSearch')
     BROWSE_SPACE_TOPICS = url('TYpVV9QioZfViHqEqRZxJA/BrowseSpaceTopics')
+    SPACE_ROOM_REACTION_MUTATION = url('NsUORAhMB-mxoRO5ANiuOA/spaceRoomReactionMutation')
     AUDIO_SPACE_ADD_SHARING = url('G0NcfBzL8WWWg7KYRzVjUg/AudioSpaceAddSharing')
     AUDIO_SPACE_DELETE_SHARING = url('YMbfLMTUUEzEEMibvvR26Q/AudioSpaceDeleteSharing')
     SUBSCRIBE_TO_SCHEDULED_SPACE = url('Sxn4YOlaAwEKjnjWV0h7Mw/SubscribeToScheduledSpace')
@@ -810,6 +811,21 @@ class GQLClient:
 
     async def browse_space_topics(self):
         return await self.gql_get(Endpoint.BROWSE_SPACE_TOPICS, {})
+
+    async def live_chat_send(self, space_id, chat_type, message, session_id):
+        # The web client uses this for reactions (chat_type 2) only, but X
+        # takes text (chat_type 1) as well.
+        variables = {
+            'input': {
+                'broadcast_id': space_id,
+                'chat_type': chat_type,
+                'message': message,
+                'session_id': session_id,
+            }
+        }
+        return await self.gql_post(
+            Endpoint.SPACE_ROOM_REACTION_MUTATION, variables
+        )
 
     async def audio_space_add_sharing(self, space_id, tweet_id):
         variables = {
