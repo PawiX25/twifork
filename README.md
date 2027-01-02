@@ -153,7 +153,7 @@ More examples: https://github.com/PawiX25/twifork/tree/main/examples
   stream = await client.spaces.get_stream(space.media_key)   # HLS url
   created = await client.spaces.create_space(title='hi')     # go live
   chat = await client.spaces.chat(created['broadcast']['id'])
-  await chat.send('hello')
+  await chat.react('💜')
   await client.spaces.end_space(created['broadcast']['id'])
   ```
 

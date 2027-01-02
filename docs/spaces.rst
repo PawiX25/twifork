@@ -140,11 +140,15 @@ Chat, measured on X in January 2027 with two accounts in one Space::
     async for msg in chat.listen():
         print(msg.sender['username'], msg.kind, msg.body)
 
-* **Sending is two-way verified.** Text and reactions reach every listener,
-  the sender included. X's website itself only offers the reactions; its
-  text box is gone, but X still accepts and delivers text.
+* **People in the Space see reactions, but no text.** X's website and app
+  have no text chat any more. X still accepts text and delivers it, but only
+  a program that reads the chat, such as ``chat.listen()``, gets it.
+* **Reactions work both ways** between this library and people in the app.
+  They appear next to the picture of the sender, so ``react()``
+  also puts the account among the listeners for about a minute.
 * ``msg.kind`` is 1 for text and 2 for a reaction. Other numbers are events
   without a text, such as 40 (control).
+* ``msg.sender['username']`` can be ``None``; ``twitter_id`` is always there.
 * ``react()`` takes one emoji. X refuses anything else, and an empty text,
   with an error that is raised as :class:`SpaceError`.
 * X closes a chat stream after five minutes. ``chat.listen()`` opens it again

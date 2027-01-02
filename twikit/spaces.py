@@ -643,6 +643,12 @@ class ProxseeApi:
 
     # -- chat / media ------------------------------------------------------
 
+    async def start_watching(self, life_cycle_token: str) -> dict:
+        """Appear among the listeners of a broadcast."""
+        return await self.post('startWatching', {
+            'life_cycle_token': life_cycle_token, 'auto_play': False,
+        })
+
     async def access_chat(self, chat_token: str) -> dict:
         """Exchange a chat token for {endpoint, room_id, access_token}."""
         return await self.post('accessChat', {'chat_token': chat_token})
@@ -1741,6 +1747,8 @@ class SpaceChat:
         self.space_id = space_id
         self._account = proxsee._client.http.cookies
         self._session_id = random.randrange(1, 2 ** 31)
+        self._life_cycle_token = None
+        self._watched = 0.0
         self._proxsee = proxsee
         self.chat_token = chat_token
         self.endpoint = endpoint
@@ -1975,8 +1983,9 @@ class SpaceChat:
                 yield ChatMessage.from_payload(data)
 
     async def send(self, text: str) -> None:
-        """Send a chat message. Raises :class:`SpaceError` when X refuses
-        it."""
+        """Send a chat message. X delivers it to whoever reads the chat
+        through :meth:`listen` or :meth:`history`, but its website and app
+        do not show it. Raises :class:`SpaceError` when X refuses it."""
         if self._spaces is not None:
             return await self._web_send(1, text)
         if self.read_only:
@@ -2029,9 +2038,20 @@ class SpaceChat:
         await self._ws.send(json.dumps(frame))
 
     async def react(self, emoji: str) -> None:
-        """Send a reaction, a single emoji such as ``'💜'``."""
+        """
+        Send a reaction, a single emoji such as ``'💜'``. X shows it next to
+        the sender's picture in the Space, so this also puts the account
+        among the listeners for about a minute.
+        """
         if self._spaces is None:
             raise SpaceError('react() needs a chat from client.spaces.chat()')
+        self._check_chat_account()
+        # X drops a listener it has not heard of for 50 to 100 seconds.
+        if not self._watched or time.monotonic() - self._watched > 30:
+            self._life_cycle_token = await self._spaces._watch(
+                self.space_id, self._life_cycle_token
+            )
+            self._watched = time.monotonic()
         await self._web_send(2, emoji)
 
     async def close(self):
@@ -2721,6 +2741,17 @@ class Spaces:
         if not isinstance(space, Space):
             space = await self.get_space(space)
         return SpaceChat(self.proxsee, '', spaces=self, space_id=space.id)
+
+    async def _watch(self, space_id: str, token: str | None) -> str:
+        if token is None:
+            space = await self.get_space(space_id)
+            if not space.media_key:
+                raise SpaceError('the Space is not live')
+            stream = await self.get_stream(space.media_key)
+            token = stream.raw.get('lifecycleToken')
+            await self.proxsee.login()
+        await self.proxsee.start_watching(token)
+        return token
 
     async def stream_live_chat(
         self,
